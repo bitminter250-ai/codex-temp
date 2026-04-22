@@ -1,0 +1,2725 @@
+//@version=6
+strategy("SMC Vladimir CORE V2 + PRO EXIT + REV STATS", overlay=true, pyramiding=3, initial_capital=10000, default_qty_type=strategy.fixed, default_qty_value=1, max_labels_count=500, max_lines_count=500)
+
+//==================================================
+// CORE INPUTS
+//==================================================
+lookback       = input.int(20, "Range Length", minval=5)
+pivotLen       = input.int(2, "Pivot Length", minval=1)
+
+rrA            = input.float(2.0, "A Setup RR", step=0.1)
+rrAMinus       = input.float(1.5, "A- Setup RR", step=0.1)
+partialAtR     = input.float(0.5, "Partial at R", step=0.1)
+
+useBreakEven   = input.bool(true, "Use Break Even")
+beAtR          = input.float(1.0, "Move To BE At R", step=0.1)
+
+qtyA           = input.float(50.0, "A Size % of Equity", step=5.0, minval=1.0, maxval=100.0)
+qtyAMinus      = input.float(25.0, "A- Size % of Equity", step=5.0, minval=1.0, maxval=100.0)
+enableMultiEntry = input.bool(false, "Enable Multi Entry")
+maxOpenTradesInput = input.int(3, "Max Open Trades", minval=1, maxval=3)
+maxOpenTrades = enableMultiEntry ? maxOpenTradesInput : 1
+
+enableAMinus   = input.bool(true, "Enable A- Setup")
+oneSetupPerDay = input.bool(false, "Only One Setup Per Day")
+
+showZones      = input.bool(true, "Show Premium / Discount")
+showLevels     = input.bool(true, "Show Entry / SL / TP / Partial")
+zoneTransparency = input.int(84, "Zone Transparency", minval=0, maxval=100)
+
+//==================================================
+// SESSION CORE
+//==================================================
+tradeAsia      = input.bool(true, "Trade Asia")
+tradeLondon    = input.bool(true, "Trade London")
+tradeNewYork   = input.bool(true, "Trade New York")
+tradeAmerica   = input.bool(true, "Trade America")
+
+asiaSessionInput     = input.session("0000-0800", "Asia Session")
+londonSessionInput   = input.session("1100-1300", "London Session")
+newYorkSessionInput  = input.session("1730-1900", "New York Session")
+americaSessionInput  = input.session("1600-2345", "America Session")
+
+useUtcShift          = input.bool(true, "Use UTC Shift")
+utcShiftHours        = input.int(7, "UTC Shift Hours", minval=-12, maxval=14)
+
+showSessionBackgrounds = input.bool(true, "Show Session Backgrounds")
+showSessionHighLow     = input.bool(true, "Show Session High / Low")
+extendSessionLevels    = input.bool(true, "Extend Session Levels")
+showSessionLabels      = input.bool(true, "Show Session Labels")
+showPreSessionWarning  = input.bool(true, "Show Pre-Session Warning")
+preSessionWarnMinutes  = input.int(30, "Pre-Session Warning Minutes", minval=1, maxval=180)
+
+asiaSessionColor      = input.color(color.new(color.aqua, 88), "Asia Background")
+londonSessionColor    = input.color(color.new(color.green, 88), "London Background")
+newYorkSessionColor   = input.color(color.new(color.red, 88), "New York Background")
+americaSessionColor   = input.color(color.new(color.purple, 88), "America Background")
+sessionBoxTransparency = input.int(87, "Session Box Transparency", minval=0, maxval=100)
+
+asiaLevelColor        = input.color(color.aqua, "Asia High/Low Color")
+londonLevelColor      = input.color(color.green, "London High/Low Color")
+newYorkLevelColor     = input.color(color.red, "New York High/Low Color")
+americaLevelColor     = input.color(color.purple, "America High/Low Color")
+
+allowEntriesBetweenSessions = input.bool(true, "Allow Entries Between Sessions")
+allowAsiaToLondonGap        = input.bool(true, "Allow Asia -> London Gap")
+allowLondonToNewYorkGap     = input.bool(true, "Allow London -> New York Gap")
+
+//==================================================
+// OPTIONAL CONTEXT / BOOSTERS
+//==================================================
+useDayTypeContext      = input.bool(true, "Use Day Type As Context")
+useAsiaSweepBoost      = input.bool(true, "Use Asia Sweep As Boost")
+asiaSweepProbBoost     = input.float(4.0, "Asia Sweep Probability Boost", step=0.1)
+
+useHighWickModule      = input.bool(true, "Enable High Wick Module")
+highWickMode           = input.string("INFO", "High Wick Mode", options=["INFO", "FILTER"])
+wickThresholdPct       = input.float(40.0, "Wick Threshold %", minval=1.0, maxval=100.0, step=1.0)
+useWickCloseCondition  = input.bool(true, "High Wick Use Close Condition")
+useWickDominance       = input.bool(true, "High Wick Require Dominance")
+minRangeTicksHW        = input.int(4, "High Wick Min Candle Range Ticks", minval=1)
+highWickProbBoost      = input.float(3.0, "High Wick Probability Boost", step=0.1)
+highWickUpperColor     = input.color(color.red, "Upper Wick Color")
+highWickLowerColor     = input.color(color.lime, "Lower Wick Color")
+
+useMoveBreakModule     = input.bool(true, "Enable Move Break Module")
+moveBreakMode          = input.string("BOOST", "Move Break Mode", options=["OFF", "BOOST", "FILTER"])
+strongMoveAtrMult      = input.float(1.1, "Strong Move ATR Multiplier", step=0.1)
+moveBreakLookback      = input.int(3, "Move Break Lookback", minval=2, maxval=5)
+moveBreakMinScore      = input.int(2, "Move Break Min Score", minval=1, maxval=6)
+weakBreakProbBoost     = input.float(2.0, "Weak Break Prob Boost", step=0.1)
+mediumBreakProbBoost   = input.float(4.0, "Medium Break Prob Boost", step=0.1)
+strongBreakProbBoost   = input.float(7.0, "Strong Break Prob Boost", step=0.1)
+
+useAdaptiveContext     = input.bool(true, "Enable Adaptive Phase")
+
+useScoreAsFilter       = input.bool(false, "Use Score As Filter")
+scoreFilterMin         = input.int(6, "Score Filter Min", minval=0, maxval=20)
+
+useSessionLogicFilter  = input.bool(false, "Use Session Logic Filter")
+useDayTypeFilter       = input.bool(false, "Use Day Type Filter")
+
+//==================================================
+// A- OPTIONAL FILTERS
+//==================================================
+useStrictAMinus        = input.bool(false, "Strict A- Mode")
+useWickFilterAMinus    = input.bool(false, "A- High Wick Filter")
+useBreakFilterAMinus   = input.bool(false, "A- Move Break Filter")
+useDayTypeFilterAMinus = input.bool(false, "A- Day Type Filter")
+aMinusMode = input.string("AUTO", "A- Mode", options=["EARLY", "EDGE", "AUTO"])
+
+//==================================================
+// A+ LOGIC
+//==================================================
+aPlusStrictMode         = input.bool(false, "A+ Strict Mode")
+aPlusRequireRetest      = input.bool(false, "A+ Require Retest")
+aPlusRequireDayAlign    = input.bool(false, "A+ Require Day Type Alignment")
+aPlusMinQualityScore    = input.int(3, "A+ Quality Score", minval=2, maxval=5)
+enableAPlus             = input.bool(true, "Enable A+ Classification")
+aPlusMinScore           = input.int(2, "A+ Minimum Score", minval=1, maxval=3)
+useSweepForAPlus        = input.bool(true, "Sweep For A+")
+useDisplacementForAPlus = input.bool(true, "Displacement For A+")
+useFVGForAPlus          = input.bool(true, "FVG For A+")
+
+//==================================================
+// ENTRY / TP MODES
+//==================================================
+entryBehavior = input.string("AUTO", "Entry Behavior Mode", options=["V1", "V2", "AUTO"])
+entryMode = input.string("MARKET", "Entry Mode", options=["MARKET", "RETEST", "AUTO"])
+retestWindowBars = input.int(6, "Retest Window Bars", minval=1, maxval=30)
+tpMode    = input.string("RR", "TP Mode", options=["RR"])
+
+//==================================================
+// PRO EXIT (REVERSAL)
+//==================================================
+enableProExit = input.bool(true, "Enable PRO Exit")
+proExitMinSignals = input.int(2, "PRO Exit Min Signals", minval=1, maxval=5)
+proExitUseConfidence = input.bool(true, "Use Confidence In PRO Exit")
+proExitConfidenceMin = input.int(60, "PRO Exit Confidence Min", minval=0, maxval=100)
+showRevExitLabel = input.bool(true, "Show REV EXIT Label")
+showRevStatsInDashboard = input.bool(true, "Show REV Exit Stats In Dashboard")
+
+//==================================================
+// HEAT COLORS (DASHBOARD BOOST)
+//==================================================
+heatStrongBull = color.new(color.lime, 0)
+heatBull = color.new(color.green, 0)
+heatNeutral = color.new(color.gray, 70)
+heatBear = color.new(color.red, 0)
+heatStrongBear = color.new(color.maroon, 0)
+
+getHeatColor(_conf, _dir) =>
+    if _conf >= 80
+        _dir == "LONG" ? heatStrongBull : heatStrongBear
+    else if _conf >= 65
+        _dir == "LONG" ? heatBull : heatBear
+    else if _conf >= 50
+        color.new(color.yellow, 0)
+    else if _conf >= 40
+        color.new(color.orange, 0)
+    else
+        heatNeutral
+
+//==================================================
+// DASHBOARD
+//==================================================
+dashMode             = input.string("SUPER", "Dashboard Mode", options=["OFF", "COMPACT", "SUPER"])
+dashboardVariant     = input.string("PRO", "Dashboard Variant", options=["SCORE", "PRO", "LAB"])
+useColoredDashboard  = input.bool(true, "Colored Dashboard")
+showWeaknessLabels   = input.bool(false, "Show Strength / Weakness")
+showBreakLabels      = input.bool(true, "Show Medium / Strong Breaks")
+showAsiaSweepLabels  = input.bool(true, "Show Asia Sweep")
+showStatsInDashboard = input.bool(true, "Show Stats In Dashboard")
+enableSelfLearning = input.bool(true, "Enable Self-Learning Stats")
+showLearningInDashboard = input.bool(true, "Show Learning In Dashboard")
+enableSignalStats = input.bool(false, "Enable Signal Stats")
+signalStatsRR = input.float(2.0, "Signal Stats RR", step=0.1)
+showSignalStatsInDashboard = input.bool(true, "Show Signal Stats In Dashboard")
+enableSWx3V1Mode = input.bool(false, "SWx3 -> V1 Priority")
+showConfidenceBar = input.bool(true, "Show Confidence Bar")
+useConfidenceFilter = input.bool(false, "Use Confidence Filter")
+confidenceFilterMin = input.int(55, "Confidence Filter Min", minval=0, maxval=100)
+confidenceFilterAPlusMin = input.int(70, "Confidence A+ Min", minval=0, maxval=100)
+confidenceFilterAMin = input.int(60, "Confidence A Min", minval=0, maxval=100)
+confidenceFilterAMinusMin = input.int(50, "Confidence A- Min", minval=0, maxval=100)
+showConfidenceCandle = input.bool(true, "Show Confidence Candle")
+confidenceCandleMin = input.int(60, "Confidence Candle Min", minval=0, maxval=100)
+useSetupClassCandleColors = input.bool(true, "Use Setup Class Candle Colors")
+showEntryCandle = input.bool(true, "Show Entry Candle")
+entryCandleColorLong = input.color(color.lime, "Entry Long Color")
+entryCandleColorShort = input.color(color.red, "Entry Short Color")
+
+// SMART WICK ENTRY
+useSmartWickEntry = input.bool(false, "Use Smart Wick Entry")
+smartWickScoreBoost = input.int(2, "Smart Wick Score Boost", minval=0, maxval=5)
+showSmartWickLabels = input.bool(true, "Show Smart Wick Labels")
+smartWickRequireStructure = input.bool(false, "Smart Wick Requires Structure")
+smartWickProbBoost = input.float(3.0, "Smart Wick Probability Boost", step=0.1)
+stackedAX2ProbBoost = input.float(3.0, "A-x2 Probability Boost", step=0.1)
+stackedAX3ProbBoost = input.float(5.0, "A-x3 Probability Boost", step=0.1)
+
+//==================================================
+// STACKED A- SIGNALS
+//==================================================
+enableStackedAMinus = input.bool(true, "Enable Stacked A- Signal")
+stackedAMinusBars = input.int(3, "Stacked A- Count", minval=2, maxval=5)
+stackedAMinusAllowOneGap = input.bool(true, "Stacked A- Allow One Gap")
+showStackedAMinusLabels = input.bool(true, "Show Stacked A- Labels")
+stackedAMinusLongColor = input.color(color.teal, "Stacked A- x3 Long Color")
+stackedAMinusShortColor = input.color(color.fuchsia, "Stacked A- x3 Short Color")
+showStackedStatsInDashboard = input.bool(true, "Show Stacked A- Stats In Dashboard")
+
+enableStackedAMinus2 = input.bool(true, "Enable Stacked A- x2")
+stackedAMinus2Bars = input.int(2, "Stacked A- x2 Count", minval=2, maxval=3)
+showStackedAMinus2Labels = input.bool(true, "Show A- x2 Labels")
+stackedAMinus2LongColor = input.color(color.blue, "Stacked A- x2 Long Color")
+stackedAMinus2ShortColor = input.color(color.orange, "Stacked A- x2 Short Color")
+
+//==================================================
+// DOUBLE STACKED PATTERNS
+//==================================================
+enableStackPattern = input.bool(true, "Enable Double Stacked Patterns")
+stackLookback = input.int(10, "Stack Pattern Window", minval=1)
+showDoubleStackLabels = input.bool(true, "Show Double Stacked Labels")
+showDoubleStackStatsInDashboard = input.bool(true, "Show Double Stacked Stats In Dashboard")
+useDoubleAX2ProbBoost = input.bool(true, "A-x2x2 Probability Boost")
+doubleAX2ProbBoost = input.float(4.0, "A-x2x2 Prob Boost", step=0.1)
+useDoubleAX3V1Priority = input.bool(true, "A-x3x3 -> V1 Priority")
+doubleAX2LongColor = input.color(color.navy, "A-x2x2 Long Color")
+doubleAX2ShortColor = input.color(color.rgb(139, 69, 19), "A-x2x2 Short Color")
+doubleAX3LongColor = input.color(color.lime, "A-x3x3 Long Color")
+doubleAX3ShortColor = input.color(color.maroon, "A-x3x3 Short Color")
+
+
+//==================================================
+// SESSION MATRIX EDGE
+//==================================================
+enableSessionMatrix = input.bool(true, "Enable Session Matrix")
+asiaSessionPenalty = input.float(6.0, "Asia Filter Penalty", step=0.1)
+londonSessionBoost = input.float(6.0, "London Strong Boost", step=0.1)
+londonSessionMinorBoost = input.float(3.0, "London Base Boost", step=0.1)
+newYorkSessionBoost = input.float(5.0, "New York Strong Boost", step=0.1)
+newYorkSessionMinorBoost = input.float(2.0, "New York Base Boost", step=0.1)
+americaSessionPenalty = input.float(3.0, "America Late Penalty", step=0.1)
+aMinusSessionPenalty = input.float(2.0, "A- Session Penalty", step=0.1)
+
+// ATR AUTO SESSION MATRIX
+enableATRSessionAuto = input.bool(false, "Enable ATR Auto Session Matrix")
+atrMatrixFlatRatio = input.float(0.80, "ATR Flat Ratio", step=0.05)
+atrMatrixTrendRatio = input.float(1.20, "ATR Trend Ratio", step=0.05)
+
+//==================================================
+// HELPERS
+//==================================================
+getSessionStartHour(_s) => int(str.tonumber(str.substring(_s, 0, 2)))
+getSessionStartMinute(_s) => int(str.tonumber(str.substring(_s, 2, 4)))
+getSessionEndHour(_s) => int(str.tonumber(str.substring(_s, 5, 7)))
+getSessionEndMinute(_s) => int(str.tonumber(str.substring(_s, 7, 9)))
+formatTime(_h, _m) => str.tostring(_h, "00") + ":" + str.tostring(_m, "00")
+minutesToSession(_startMin, _nowMin) => _startMin >= _nowMin ? (_startMin - _nowMin) : (1440 - _nowMin + _startMin)
+
+calcQtyFromEquity(_percent) =>
+    strategy.equity * (_percent / 100.0) / close
+
+calcLongRR(_entry, _sl, _tp) =>
+    risk = _entry - _sl
+    reward = _tp - _entry
+    risk > 0 ? reward / risk : na
+
+calcShortRR(_entry, _sl, _tp) =>
+    risk = _sl - _entry
+    reward = _entry - _tp
+    risk > 0 ? reward / risk : na
+
+clamp(_v, _min, _max) => math.max(_min, math.min(_max, _v))
+
+levelToText(_level) => _level == 3 ? "STRONG" : _level == 2 ? "MEDIUM" : _level == 1 ? "WEAK" : "NONE"
+levelToProbBoost(_level) => _level == 3 ? strongBreakProbBoost : _level == 2 ? mediumBreakProbBoost : _level == 1 ? weakBreakProbBoost : 0.0
+
+//==================================================
+// PARSED SESSION TIMES
+//==================================================
+asiaStartHour      = getSessionStartHour(asiaSessionInput)
+asiaStartMinute    = getSessionStartMinute(asiaSessionInput)
+asiaEndHour        = getSessionEndHour(asiaSessionInput)
+asiaEndMinute      = getSessionEndMinute(asiaSessionInput)
+
+londonStartHour    = getSessionStartHour(londonSessionInput)
+londonStartMinute  = getSessionStartMinute(londonSessionInput)
+londonEndHour      = getSessionEndHour(londonSessionInput)
+londonEndMinute    = getSessionEndMinute(londonSessionInput)
+
+newYorkStartHour   = getSessionStartHour(newYorkSessionInput)
+newYorkStartMinute = getSessionStartMinute(newYorkSessionInput)
+newYorkEndHour     = getSessionEndHour(newYorkSessionInput)
+newYorkEndMinute   = getSessionEndMinute(newYorkSessionInput)
+
+americaStartHour   = getSessionStartHour(americaSessionInput)
+americaStartMinute = getSessionStartMinute(americaSessionInput)
+americaEndHour     = getSessionEndHour(americaSessionInput)
+americaEndMinute   = getSessionEndMinute(americaSessionInput)
+
+//==================================================
+// CURRENT TIME / SESSION STATE
+//==================================================
+utcShiftMs          = utcShiftHours * 60 * 60 * 1000
+shiftedTime         = useUtcShift ? (time + utcShiftMs) : time
+shiftedHour         = hour(shiftedTime)
+shiftedMinute       = minute(shiftedTime)
+shiftedMinutesOfDay = shiftedHour * 60 + shiftedMinute
+clockNowText        = formatTime(shiftedHour, shiftedMinute)
+
+inSession(_startH, _startM, _endH, _endM) =>
+    startMin = _startH * 60 + _startM
+    endMin = _endH * 60 + _endM
+    startMin <= endMin ?
+         (shiftedMinutesOfDay >= startMin and shiftedMinutesOfDay < endMin) :
+         (shiftedMinutesOfDay >= startMin or shiftedMinutesOfDay < endMin)
+
+asiaFixed     = inSession(asiaStartHour, asiaStartMinute, asiaEndHour, asiaEndMinute)
+londonFixed   = inSession(londonStartHour, londonStartMinute, londonEndHour, londonEndMinute)
+newYorkFixed  = inSession(newYorkStartHour, newYorkStartMinute, newYorkEndHour, newYorkEndMinute)
+americaFixed  = inSession(americaStartHour, americaStartMinute, americaEndHour, americaEndMinute)
+
+asiaOn        = tradeAsia and asiaFixed
+londonOn      = tradeLondon and londonFixed
+newYorkOn     = tradeNewYork and newYorkFixed
+americaOn     = tradeAmerica and americaFixed
+
+asiaStartBar     = asiaOn and not asiaOn[1]
+asiaEndBar       = not asiaOn and asiaOn[1]
+londonStartBar   = londonOn and not londonOn[1]
+londonEndBar     = not londonOn and londonOn[1]
+newYorkStartBar  = newYorkOn and not newYorkOn[1]
+newYorkEndBar    = not newYorkOn and newYorkOn[1]
+americaStartBar  = americaOn and not americaOn[1]
+americaEndBar    = not americaOn and americaOn[1]
+
+asiaEndMinutes      = asiaEndHour * 60 + asiaEndMinute
+londonStartMinutes  = londonStartHour * 60 + londonStartMinute
+londonEndMinutes    = londonEndHour * 60 + londonEndMinute
+newYorkStartMinutes = newYorkStartHour * 60 + newYorkStartMinute
+newYorkEndMinutes   = newYorkEndHour * 60 + newYorkEndMinute
+
+asiaToLondonGap =
+     not asiaOn and not londonOn and not newYorkOn and not americaOn and
+     shiftedMinutesOfDay >= asiaEndMinutes and shiftedMinutesOfDay < londonStartMinutes
+
+londonToNewYorkGap =
+     not asiaOn and not londonOn and not newYorkOn and not americaOn and
+     shiftedMinutesOfDay >= londonEndMinutes and shiftedMinutesOfDay < newYorkStartMinutes
+
+betweenSessionAllowed =
+     allowEntriesBetweenSessions and (
+         (allowAsiaToLondonGap and asiaToLondonGap) or
+         (allowLondonToNewYorkGap and londonToNewYorkGap)
+     )
+
+sessionAllowed = asiaOn or londonOn or newYorkOn or americaOn or betweenSessionAllowed
+
+minsToAsia     = minutesToSession(asiaStartHour * 60 + asiaStartMinute, shiftedMinutesOfDay)
+minsToLondon   = minutesToSession(londonStartHour * 60 + londonStartMinute, shiftedMinutesOfDay)
+minsToNewYork  = minutesToSession(newYorkStartHour * 60 + newYorkStartMinute, shiftedMinutesOfDay)
+minsToAmerica  = minutesToSession(americaStartHour * 60 + americaStartMinute, shiftedMinutesOfDay)
+
+preAsia        = not asiaOn and minsToAsia <= preSessionWarnMinutes
+preLondon      = not londonOn and minsToLondon <= preSessionWarnMinutes
+preNewYork     = not newYorkOn and minsToNewYork <= preSessionWarnMinutes
+preAmerica     = not americaOn and minsToAmerica <= preSessionWarnMinutes
+
+preSessionText =
+     preAsia ? "PRE-ASIA " + str.tostring(minsToAsia) + "m" :
+     preLondon ? "PRE-LONDON " + str.tostring(minsToLondon) + "m" :
+     preNewYork ? "PRE-NY " + str.tostring(minsToNewYork) + "m" :
+     preAmerica ? "PRE-AMERICA " + str.tostring(minsToAmerica) + "m" :
+     "OFF"
+
+sessionStatusText =
+     asiaOn ? "ASIA LIVE" :
+     londonOn ? "LONDON LIVE" :
+     newYorkOn ? "NEW YORK LIVE" :
+     americaOn ? "AMERICA LIVE" :
+     showPreSessionWarning and (preAsia or preLondon or preNewYork or preAmerica) ? preSessionText :
+     asiaToLondonGap ? "GAP A-L" :
+     londonToNewYorkGap ? "GAP L-NY" :
+     "OFF"
+
+//==================================================
+// NEW DAY
+//==================================================
+newDay = ta.change(time("D")) != 0
+
+//==================================================
+// SESSION TRACKING
+//==================================================
+var float asiaHigh = na
+var float asiaLow = na
+var float londonHigh = na
+var float londonLow = na
+var float newYorkHigh = na
+var float newYorkLow = na
+var float americaHigh = na
+var float americaLow = na
+var float prevAmericaHigh = na
+var float prevAmericaLow = na
+
+var bool asiaHighSweptDone = false
+var bool asiaLowSweptDone = false
+var bool londonSweepLongDone = false
+var bool londonSweepShortDone = false
+var bool asiaSweptPrevAmericaHighDone = false
+var bool asiaSweptPrevAmericaLowDone = false
+
+if newDay
+    asiaHigh := na
+    asiaLow := na
+    londonHigh := na
+    londonLow := na
+    newYorkHigh := na
+    newYorkLow := na
+    americaHigh := na
+    americaLow := na
+    asiaHighSweptDone := false
+    asiaLowSweptDone := false
+    londonSweepLongDone := false
+    londonSweepShortDone := false
+    asiaSweptPrevAmericaHighDone := false
+    asiaSweptPrevAmericaLowDone := false
+
+if asiaStartBar
+    asiaHigh := high
+    asiaLow := low
+else if asiaOn
+    asiaHigh := na(asiaHigh) ? high : math.max(asiaHigh, high)
+    asiaLow := na(asiaLow) ? low : math.min(asiaLow, low)
+
+if londonStartBar
+    londonHigh := high
+    londonLow := low
+else if londonOn
+    londonHigh := na(londonHigh) ? high : math.max(londonHigh, high)
+    londonLow := na(londonLow) ? low : math.min(londonLow, low)
+
+if newYorkStartBar
+    newYorkHigh := high
+    newYorkLow := low
+else if newYorkOn
+    newYorkHigh := na(newYorkHigh) ? high : math.max(newYorkHigh, high)
+    newYorkLow := na(newYorkLow) ? low : math.min(newYorkLow, low)
+
+if americaStartBar
+    americaHigh := high
+    americaLow := low
+else if americaOn
+    americaHigh := na(americaHigh) ? high : math.max(americaHigh, high)
+    americaLow := na(americaLow) ? low : math.min(americaLow, low)
+
+if americaEndBar and not na(americaHigh) and not na(americaLow)
+    prevAmericaHigh := americaHigh
+    prevAmericaLow := americaLow
+
+//==================================================
+// SESSION VISUALS
+//==================================================
+var line asiaHighLine = na
+var line asiaLowLine = na
+var line londonHighLine = na
+var line londonLowLine = na
+var line newYorkHighLine = na
+var line newYorkLowLine = na
+var line americaHighLine = na
+var line americaLowLine = na
+
+var box asiaBox = na
+var box londonBox = na
+var box newYorkBox = na
+var box americaBox = na
+
+if asiaStartBar and showSessionBackgrounds
+    box.delete(asiaBox)
+    asiaBox := box.new(bar_index, high, bar_index, low, bgcolor=color.new(asiaSessionColor, sessionBoxTransparency), border_color=color.new(color.blue, 40))
+if asiaOn and showSessionBackgrounds and not na(asiaBox) and not na(asiaHigh) and not na(asiaLow)
+    box.set_right(asiaBox, bar_index)
+    box.set_top(asiaBox, asiaHigh)
+    box.set_bottom(asiaBox, asiaLow)
+
+if londonStartBar and showSessionBackgrounds
+    box.delete(londonBox)
+    londonBox := box.new(bar_index, high, bar_index, low, bgcolor=color.new(londonSessionColor, sessionBoxTransparency), border_color=color.new(color.green, 40))
+if londonOn and showSessionBackgrounds and not na(londonBox) and not na(londonHigh) and not na(londonLow)
+    box.set_right(londonBox, bar_index)
+    box.set_top(londonBox, londonHigh)
+    box.set_bottom(londonBox, londonLow)
+
+if newYorkStartBar and showSessionBackgrounds
+    box.delete(newYorkBox)
+    newYorkBox := box.new(bar_index, high, bar_index, low, bgcolor=color.new(newYorkSessionColor, sessionBoxTransparency), border_color=color.new(color.red, 40))
+if newYorkOn and showSessionBackgrounds and not na(newYorkBox) and not na(newYorkHigh) and not na(newYorkLow)
+    box.set_right(newYorkBox, bar_index)
+    box.set_top(newYorkBox, newYorkHigh)
+    box.set_bottom(newYorkBox, newYorkLow)
+
+if americaStartBar and showSessionBackgrounds
+    box.delete(americaBox)
+    americaBox := box.new(bar_index, high, bar_index, low, bgcolor=color.new(americaSessionColor, sessionBoxTransparency), border_color=color.new(color.orange, 40))
+if americaOn and showSessionBackgrounds and not na(americaBox) and not na(americaHigh) and not na(americaLow)
+    box.set_right(americaBox, bar_index)
+    box.set_top(americaBox, americaHigh)
+    box.set_bottom(americaBox, americaLow)
+
+// removed session start labels to reduce plot count
+
+if showSessionHighLow and asiaOn and not na(asiaHigh) and not na(asiaLow)
+    line.delete(asiaHighLine)
+    line.delete(asiaLowLine)
+    asiaHighLine := line.new(bar_index, asiaHigh, bar_index + 1, asiaHigh, extend=extend.none, color=asiaLevelColor, width=1)
+    asiaLowLine := line.new(bar_index, asiaLow, bar_index + 1, asiaLow, extend=extend.none, color=asiaLevelColor, width=1)
+else if showSessionHighLow and asiaEndBar and not na(asiaHigh) and not na(asiaLow)
+    line.delete(asiaHighLine)
+    line.delete(asiaLowLine)
+    asiaHighLine := line.new(bar_index, asiaHigh, bar_index + 1, asiaHigh, extend=extendSessionLevels ? extend.right : extend.none, color=asiaLevelColor, width=1)
+    asiaLowLine := line.new(bar_index, asiaLow, bar_index + 1, asiaLow, extend=extendSessionLevels ? extend.right : extend.none, color=asiaLevelColor, width=1)
+
+if showSessionHighLow and londonOn and not na(londonHigh) and not na(londonLow)
+    line.delete(londonHighLine)
+    line.delete(londonLowLine)
+    londonHighLine := line.new(bar_index, londonHigh, bar_index + 1, londonHigh, extend=extend.none, color=londonLevelColor, width=1)
+    londonLowLine := line.new(bar_index, londonLow, bar_index + 1, londonLow, extend=extend.none, color=londonLevelColor, width=1)
+else if showSessionHighLow and londonEndBar and not na(londonHigh) and not na(londonLow)
+    line.delete(londonHighLine)
+    line.delete(londonLowLine)
+    londonHighLine := line.new(bar_index, londonHigh, bar_index + 1, londonHigh, extend=extendSessionLevels ? extend.right : extend.none, color=londonLevelColor, width=1)
+    londonLowLine := line.new(bar_index, londonLow, bar_index + 1, londonLow, extend=extendSessionLevels ? extend.right : extend.none, color=londonLevelColor, width=1)
+
+if showSessionHighLow and newYorkOn and not na(newYorkHigh) and not na(newYorkLow)
+    line.delete(newYorkHighLine)
+    line.delete(newYorkLowLine)
+    newYorkHighLine := line.new(bar_index, newYorkHigh, bar_index + 1, newYorkHigh, extend=extend.none, color=newYorkLevelColor, width=1)
+    newYorkLowLine := line.new(bar_index, newYorkLow, bar_index + 1, newYorkLow, extend=extend.none, color=newYorkLevelColor, width=1)
+else if showSessionHighLow and newYorkEndBar and not na(newYorkHigh) and not na(newYorkLow)
+    line.delete(newYorkHighLine)
+    line.delete(newYorkLowLine)
+    newYorkHighLine := line.new(bar_index, newYorkHigh, bar_index + 1, newYorkHigh, extend=extendSessionLevels ? extend.right : extend.none, color=newYorkLevelColor, width=1)
+    newYorkLowLine := line.new(bar_index, newYorkLow, bar_index + 1, newYorkLow, extend=extendSessionLevels ? extend.right : extend.none, color=newYorkLevelColor, width=1)
+
+if showSessionHighLow and americaOn and not na(americaHigh) and not na(americaLow)
+    line.delete(americaHighLine)
+    line.delete(americaLowLine)
+    americaHighLine := line.new(bar_index, americaHigh, bar_index + 1, americaHigh, extend=extend.none, color=americaLevelColor, width=1)
+    americaLowLine := line.new(bar_index, americaLow, bar_index + 1, americaLow, extend=extend.none, color=americaLevelColor, width=1)
+else if showSessionHighLow and americaEndBar and not na(americaHigh) and not na(americaLow)
+    line.delete(americaHighLine)
+    line.delete(americaLowLine)
+    americaHighLine := line.new(bar_index, americaHigh, bar_index + 1, americaHigh, extend=extendSessionLevels ? extend.right : extend.none, color=americaLevelColor, width=1)
+    americaLowLine := line.new(bar_index, americaLow, bar_index + 1, americaLow, extend=extendSessionLevels ? extend.right : extend.none, color=americaLevelColor, width=1)
+
+//==================================================
+// PREMIUM / DISCOUNT CONTEXT
+//==================================================
+rangeHigh = ta.highest(high, lookback)
+rangeLow  = ta.lowest(low, lookback)
+mid       = (rangeHigh + rangeLow) / 2.0
+
+premium   = close > mid
+discount  = close < mid
+
+zoneBgColor = showZones ? (premium ? color.new(color.red, zoneTransparency) : discount ? color.new(color.green, zoneTransparency) : na) : na
+bgcolor(zoneBgColor)
+plot(showZones ? mid : na, title="Premium/Discount Mid", color=color.gray, linewidth=1)
+
+//==================================================
+// CANDLES / REACTION
+//==================================================
+blueCandle = close > open
+redCandle  = close < open
+bullImpulseNow = close > close[1] and low >= low[1]
+bearImpulseNow = close < close[1] and high <= high[1]
+
+//==================================================
+// SWINGS / STRUCTURE V2
+//==================================================
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+
+var float lastSwingHigh = na
+var float lastSwingLow = na
+var float prevSwingHigh = na
+var float prevSwingLow = na
+
+if not na(ph)
+    prevSwingHigh := lastSwingHigh
+    lastSwingHigh := ph
+if not na(pl)
+    prevSwingLow := lastSwingLow
+    lastSwingLow := pl
+
+bosUp = not na(lastSwingHigh) and close > lastSwingHigh
+bosDown = not na(lastSwingLow) and close < lastSwingLow
+
+chochUp = not na(prevSwingHigh) and not na(prevSwingLow) and close > prevSwingHigh and low > prevSwingLow
+chochDown = not na(prevSwingLow) and not na(prevSwingHigh) and close < prevSwingLow and high < prevSwingHigh
+
+structureLong = bosUp or chochUp
+structureShort = bosDown or chochDown
+structureText = structureLong ? (bosUp ? "BoS UP" : "CHoCH UP") : structureShort ? (bosDown ? "BoS DOWN" : "CHoCH DOWN") : "NONE"
+
+//==================================================
+// LIQUIDITY CORE
+//==================================================
+asiaHighAvailable = not na(asiaHigh)
+asiaLowAvailable  = not na(asiaLow)
+
+asiaHighSwept = asiaHighAvailable and high > asiaHigh
+asiaLowSwept  = asiaLowAvailable and low < asiaLow
+
+if asiaHighSwept
+    asiaHighSweptDone := true
+if asiaLowSwept
+    asiaLowSweptDone := true
+
+asiaSweptPrevAmericaHigh = asiaOn and not na(prevAmericaHigh) and high > prevAmericaHigh
+asiaSweptPrevAmericaLow  = asiaOn and not na(prevAmericaLow) and low < prevAmericaLow
+
+if asiaSweptPrevAmericaHigh
+    asiaSweptPrevAmericaHighDone := true
+if asiaSweptPrevAmericaLow
+    asiaSweptPrevAmericaLowDone := true
+
+sessionLongEvent = londonOn and asiaLowSwept and not londonSweepLongDone
+sessionShortEvent = londonOn and asiaHighSwept and not londonSweepShortDone
+
+if sessionLongEvent
+    londonSweepLongDone := true
+if sessionShortEvent
+    londonSweepShortDone := true
+
+sweepLowSwing = not na(lastSwingLow) and low < lastSwingLow
+sweepHighSwing = not na(lastSwingHigh) and high > lastSwingHigh
+
+liquidityLongIdea = asiaLowSweptDone or sweepLowSwing or sessionLongEvent or (not na(prevAmericaLow) and low < prevAmericaLow)
+liquidityShortIdea = asiaHighSweptDone or sweepHighSwing or sessionShortEvent or (not na(prevAmericaHigh) and high > prevAmericaHigh)
+
+liquidityText =
+     liquidityLongIdea and liquidityShortIdea ? "BOTH SIDES" :
+     liquidityLongIdea ? "SELL-SIDE TAKEN" :
+     liquidityShortIdea ? "BUY-SIDE TAKEN" :
+     "NONE"
+
+//==================================================
+// DAY TYPE CONTEXT V2
+//==================================================
+earlyLongDay = asiaSweptPrevAmericaHighDone and not asiaSweptPrevAmericaLowDone
+earlyShortDay = asiaSweptPrevAmericaLowDone and not asiaSweptPrevAmericaHighDone
+earlyNeutralDay = asiaSweptPrevAmericaHighDone and asiaSweptPrevAmericaLowDone
+
+confirmedLongDay = earlyLongDay and structureLong
+confirmedShortDay = earlyShortDay and structureShort
+
+strongLongDay = confirmedLongDay and close > open and close > high[1]
+strongShortDay = confirmedShortDay and close < open and close < low[1]
+
+dayTypeShortText =
+     strongLongDay ? "STR LONG" :
+     strongShortDay ? "STR SHORT" :
+     confirmedLongDay ? "CONF LONG" :
+     confirmedShortDay ? "CONF SHORT" :
+     earlyLongDay ? "EARLY LONG" :
+     earlyShortDay ? "EARLY SHORT" :
+     earlyNeutralDay ? "E NEUTRAL" :
+     "NEUTRAL"
+
+longDayBoost = not useDayTypeContext ? 0.0 : strongLongDay ? 6.0 : confirmedLongDay ? 4.0 : earlyLongDay ? 2.0 : strongShortDay ? -6.0 : confirmedShortDay ? -4.0 : earlyShortDay ? -2.0 : 0.0
+shortDayBoost = not useDayTypeContext ? 0.0 : strongShortDay ? 6.0 : confirmedShortDay ? 4.0 : earlyShortDay ? 2.0 : strongLongDay ? -6.0 : confirmedLongDay ? -4.0 : earlyLongDay ? -2.0 : 0.0
+
+//==================================================
+// HIGH WICK OPTIONAL MODULE
+//==================================================
+bodyTopHW = math.max(open, close)
+bodyBotHW = math.min(open, close)
+candleRangeHW = high - low
+minRangeSizeHW = syminfo.mintick * minRangeTicksHW
+validRangeHW = candleRangeHW >= minRangeSizeHW
+upperWickHW = high - bodyTopHW
+lowerWickHW = bodyBotHW - low
+safeRangeHW = math.max(candleRangeHW, syminfo.mintick)
+upperWickPctHW = (upperWickHW / safeRangeHW) * 100.0
+lowerWickPctHW = (lowerWickHW / safeRangeHW) * 100.0
+upperDominantHW = upperWickHW > lowerWickHW
+lowerDominantHW = lowerWickHW > upperWickHW
+closeInLowerHalf = close <= low + candleRangeHW * 0.5
+closeInUpperHalf = close >= low + candleRangeHW * 0.5
+
+upperHighWickRaw =
+     useHighWickModule and validRangeHW and upperWickHW > 0 and upperWickPctHW >= wickThresholdPct and
+     (not useWickDominance or upperDominantHW)
+
+lowerHighWickRaw =
+     useHighWickModule and validRangeHW and lowerWickHW > 0 and lowerWickPctHW >= wickThresholdPct and
+     (not useWickDominance or lowerDominantHW)
+
+upperHighWick = useWickCloseCondition ? (upperHighWickRaw and closeInLowerHalf) : upperHighWickRaw
+lowerHighWick = useWickCloseCondition ? (lowerHighWickRaw and closeInUpperHalf) : lowerHighWickRaw
+
+highWickLongBoost = useHighWickModule and lowerHighWick ? highWickProbBoost : 0.0
+highWickShortBoost = useHighWickModule and upperHighWick ? highWickProbBoost : 0.0
+
+highWickLongFilterOk = not useHighWickModule or highWickMode == "INFO" or lowerHighWick
+highWickShortFilterOk = not useHighWickModule or highWickMode == "INFO" or upperHighWick
+
+highWickTextDash =
+     upperHighWick ? "UP " + str.tostring(upperWickPctHW, "#.##") + "%" :
+     lowerHighWick ? "LOW " + str.tostring(lowerWickPctHW, "#.##") + "%" :
+     "NONE"
+
+//==================================================
+// STRENGTH / WEAKNESS
+//==================================================
+bearWeakScore =
+     (close < open ? 1 : 0) +
+     (close < low[1] ? 1 : 0) +
+     (high <= high[1] ? 1 : 0) +
+     (bosDown ? 1 : 0)
+
+bullStrongScore =
+     (close > open ? 1 : 0) +
+     (close > high[1] ? 1 : 0) +
+     (low >= low[1] ? 1 : 0) +
+     (bosUp ? 1 : 0)
+
+bearWeakConfirmed = bearWeakScore >= 2
+bullStrongConfirmed = bullStrongScore >= 2
+
+//==================================================
+// MOVE BREAK OPTIONAL MODULE
+//==================================================
+atrBreak = ta.atr(14)
+barRange = high - low
+bodyPct = barRange > 0 ? math.abs(close - open) / barRange : 0.0
+
+bullImpulse(i) => close[i] > open[i] and (high[i] - low[i]) > atrBreak[i] * strongMoveAtrMult
+bearImpulse(i) => close[i] < open[i] and (high[i] - low[i]) > atrBreak[i] * strongMoveAtrMult
+
+bullImp1 = bullImpulse(1)
+bullImp2 = bullImpulse(2)
+bullImp3 = bullImpulse(3)
+bullImp4 = bullImpulse(4)
+bullImp5 = bullImpulse(5)
+
+bearImp1 = bearImpulse(1)
+bearImp2 = bearImpulse(2)
+bearImp3 = bearImpulse(3)
+bearImp4 = bearImpulse(4)
+bearImp5 = bearImpulse(5)
+
+bullSeqCount =
+     (bullImp1 ? 1 : 0) +
+     ((moveBreakLookback >= 2 and bullImp2) ? 1 : 0) +
+     ((moveBreakLookback >= 3 and bullImp3) ? 1 : 0) +
+     ((moveBreakLookback >= 4 and bullImp4) ? 1 : 0) +
+     ((moveBreakLookback >= 5 and bullImp5) ? 1 : 0)
+
+bearSeqCount =
+     (bearImp1 ? 1 : 0) +
+     ((moveBreakLookback >= 2 and bearImp2) ? 1 : 0) +
+     ((moveBreakLookback >= 3 and bearImp3) ? 1 : 0) +
+     ((moveBreakLookback >= 4 and bearImp4) ? 1 : 0) +
+     ((moveBreakLookback >= 5 and bearImp5) ? 1 : 0)
+
+strongBullSeq = bullSeqCount > 0
+strongBearSeq = bearSeqCount > 0
+
+bullBreakLossCont = high <= high[1] and close < close[1]
+bullBreakDisplacement = close < open and bodyPct > 0.5
+bullBreakStructMini = close < low[1]
+bullBreakSwing = not na(lastSwingLow) and close < lastSwingLow
+bullBreakEngulf = close < open and open >= close[1] and close <= open[1]
+
+bearBreakLossCont = low >= low[1] and close > close[1]
+bearBreakDisplacement = close > open and bodyPct > 0.5
+bearBreakStructMini = close > high[1]
+bearBreakSwing = not na(lastSwingHigh) and close > lastSwingHigh
+bearBreakEngulf = close > open and open <= close[1] and close >= open[1]
+
+breakStrongBullScore =
+     (bullBreakLossCont ? 1 : 0) +
+     (bullBreakDisplacement ? 1 : 0) +
+     (bullBreakStructMini ? 1 : 0) +
+     (bullBreakSwing ? 1 : 0) +
+     (bullBreakEngulf ? 1 : 0) +
+     (bullSeqCount >= 2 ? 1 : 0)
+
+breakStrongBearScore =
+     (bearBreakLossCont ? 1 : 0) +
+     (bearBreakDisplacement ? 1 : 0) +
+     (bearBreakStructMini ? 1 : 0) +
+     (bearBreakSwing ? 1 : 0) +
+     (bearBreakEngulf ? 1 : 0) +
+     (bearSeqCount >= 2 ? 1 : 0)
+
+breakStrongBullMove = useMoveBreakModule and strongBullSeq and breakStrongBullScore >= moveBreakMinScore
+breakStrongBearMove = useMoveBreakModule and strongBearSeq and breakStrongBearScore >= moveBreakMinScore
+
+calcBreakLevel(_score) => _score >= 5 ? 3 : _score >= 3 ? 2 : _score >= 1 ? 1 : 0
+bullBreakLevel = breakStrongBullMove ? calcBreakLevel(breakStrongBullScore) : 0
+bearBreakLevel = breakStrongBearMove ? calcBreakLevel(breakStrongBearScore) : 0
+bullBreakProbBoost = levelToProbBoost(bullBreakLevel)
+bearBreakProbBoost = levelToProbBoost(bearBreakLevel)
+
+moveBreakLongBoost = useMoveBreakModule and moveBreakMode != "OFF" and breakStrongBearMove ? bearBreakProbBoost : 0.0
+moveBreakShortBoost = useMoveBreakModule and moveBreakMode != "OFF" and breakStrongBullMove ? bullBreakProbBoost : 0.0
+moveBreakLongFilterOk = not useMoveBreakModule or moveBreakMode != "FILTER" or breakStrongBearMove
+moveBreakShortFilterOk = not useMoveBreakModule or moveBreakMode != "FILTER" or breakStrongBullMove
+
+strongMoveBreakText = breakStrongBullMove ? ("BULL IMPULSE BROKEN " + levelToText(bullBreakLevel)) : breakStrongBearMove ? ("BEAR IMPULSE BROKEN " + levelToText(bearBreakLevel)) : "NONE"
+
+//==================================================
+// ADAPTIVE CONTEXT
+//==================================================
+atrNow = ta.atr(14)
+atrAvg = ta.sma(atrNow, 14)
+atrRatio = atrAvg > 0 ? atrNow / atrAvg : 1.0
+
+isFlatMarket = atrRatio < 0.7
+isTrendMarket = atrRatio > 1.2
+isStrongDayCtx = sessionLongEvent or sessionShortEvent
+
+adaptiveMode =
+     not useAdaptiveContext ? "MANUAL" :
+     (isFlatMarket ? "SNIPER" : isTrendMarket and isStrongDayCtx ? "AGGRESSIVE" : "BALANCED")
+
+adaptiveLongBoost = not useAdaptiveContext ? 0.0 : adaptiveMode == "AGGRESSIVE" and structureLong ? 2.0 : adaptiveMode == "SNIPER" and enableAMinus ? -1.0 : 0.0
+adaptiveShortBoost = not useAdaptiveContext ? 0.0 : adaptiveMode == "AGGRESSIVE" and structureShort ? 2.0 : adaptiveMode == "SNIPER" and enableAMinus ? -1.0 : 0.0
+
+//==================================================
+// ATR AUTO SESSION MATRIX PROFILE
+//==================================================
+atrMatrixMode =
+     not enableATRSessionAuto ? "MANUAL" :
+     atrRatio < atrMatrixFlatRatio ? "FLAT" :
+     atrRatio > atrMatrixTrendRatio ? "TREND" :
+     "BALANCED"
+
+sessionAsiaPenaltyEff = asiaSessionPenalty
+sessionLondonStrongEff = londonSessionBoost
+sessionLondonBaseEff = londonSessionMinorBoost
+sessionNewYorkStrongEff = newYorkSessionBoost
+sessionNewYorkBaseEff = newYorkSessionMinorBoost
+sessionAmericaPenaltyEff = americaSessionPenalty
+sessionAMinusPenaltyEff = aMinusSessionPenalty
+
+if enableSessionMatrix and enableATRSessionAuto
+    if atrMatrixMode == "FLAT"
+        sessionAsiaPenaltyEff := 8.0
+        sessionLondonStrongEff := 5.0
+        sessionLondonBaseEff := 2.0
+        sessionNewYorkStrongEff := 4.0
+        sessionNewYorkBaseEff := 1.5
+        sessionAmericaPenaltyEff := 5.0
+        sessionAMinusPenaltyEff := 3.0
+    else if atrMatrixMode == "TREND"
+        sessionAsiaPenaltyEff := 4.0
+        sessionLondonStrongEff := 8.0
+        sessionLondonBaseEff := 4.0
+        sessionNewYorkStrongEff := 6.0
+        sessionNewYorkBaseEff := 3.0
+        sessionAmericaPenaltyEff := 2.0
+        sessionAMinusPenaltyEff := 1.0
+    else
+        sessionAsiaPenaltyEff := 6.0
+        sessionLondonStrongEff := 6.0
+        sessionLondonBaseEff := 3.0
+        sessionNewYorkStrongEff := 5.0
+        sessionNewYorkBaseEff := 2.0
+        sessionAmericaPenaltyEff := 3.0
+        sessionAMinusPenaltyEff := 2.0
+
+//==================================================
+// SESSION / DAY TYPE FILTERS
+//==================================================
+sessionModelLongOk = not useSessionLogicFilter or sessionLongEvent
+sessionModelShortOk = not useSessionLogicFilter or sessionShortEvent
+
+dayTypeLongOk = not useDayTypeFilter or not strongShortDay
+dayTypeShortOk = not useDayTypeFilter or not strongLongDay
+
+//==================================================
+// RETEST IDEA
+//==================================================
+retestLong = structureLong and low <= math.max(open, close[1])
+retestShort = structureShort and high >= math.min(open, close[1])
+
+//==================================================
+// SETUP CLASSIFIER V2 + BASE V1 COMPAT
+//==================================================
+useBaseV1SetupLogic = entryBehavior == "V1"
+originalAMinusLongWeaknessOk = bullStrongConfirmed
+originalAMinusShortWeaknessOk = bearWeakConfirmed
+originalAMinusLongBreakOk = not useBreakFilterAMinus or breakStrongBearMove
+originalAMinusShortBreakOk = not useBreakFilterAMinus or breakStrongBullMove
+originalAMinusLongHighWickOk = not useWickFilterAMinus or lowerHighWick
+originalAMinusShortHighWickOk = not useWickFilterAMinus or upperHighWick
+originalAMinusLongAsiaOk = true
+originalAMinusShortAsiaOk = true
+originalAMinusLongSessionOk = sessionModelLongOk
+originalAMinusShortSessionOk = sessionModelShortOk
+
+v1ALongBase = sessionAllowed and discount and bosUp
+v1AShortBase = sessionAllowed and premium and bosDown
+
+v1AMinusLongBase =
+     enableAMinus and sessionAllowed and discount and bullImpulseNow and
+     not bosDown and not bosUp and originalAMinusLongWeaknessOk and originalAMinusLongBreakOk and
+     originalAMinusLongHighWickOk and originalAMinusLongAsiaOk and originalAMinusLongSessionOk and not v1ALongBase
+
+v1AMinusShortBase =
+     enableAMinus and sessionAllowed and premium and bearImpulseNow and
+     not bosUp and not bosDown and originalAMinusShortWeaknessOk and originalAMinusShortBreakOk and
+     originalAMinusShortHighWickOk and originalAMinusShortAsiaOk and originalAMinusShortSessionOk and not v1AShortBase
+
+allowStructureInAMinus = input.bool(true, "Allow Weak Structure In A-")
+miniStructLong = close > high[1]
+miniStructShort = close < low[1]
+
+aMinusLongEarly = enableAMinus and sessionAllowed and discount and liquidityLongIdea and bullImpulseNow and (allowStructureInAMinus or (not bosUp and not bosDown))
+aMinusShortEarly = enableAMinus and sessionAllowed and premium and liquidityShortIdea and bearImpulseNow and (allowStructureInAMinus or (not bosUp and not bosDown))
+
+bullDispAMinus = close > open and (close - open) > (high - low) * 0.6
+bearDispAMinus = close < open and (open - close) > (high - low) * 0.6
+
+aMinusLongEdgeConfirm = retestLong or bullDispAMinus or lowerHighWick or miniStructLong
+aMinusShortEdgeConfirm = retestShort or bearDispAMinus or upperHighWick or miniStructShort
+
+aMinusLongEdge = enableAMinus and sessionAllowed and discount and liquidityLongIdea and bullImpulseNow and not structureLong and aMinusLongEdgeConfirm
+aMinusShortEdge = enableAMinus and sessionAllowed and premium and liquidityShortIdea and bearImpulseNow and not structureShort and aMinusShortEdgeConfirm
+
+useEarlyAMinus =
+     aMinusMode == "EARLY" ? true :
+     aMinusMode == "EDGE" ? false :
+     adaptiveMode == "AGGRESSIVE" ? true :
+     adaptiveMode == "SNIPER" ? false :
+     false
+
+v2AMinusLongBase = useEarlyAMinus ? aMinusLongEarly : aMinusLongEdge
+v2AMinusShortBase = useEarlyAMinus ? aMinusShortEarly : aMinusShortEdge
+
+aMinusLongWickOk = not useWickFilterAMinus or lowerHighWick
+aMinusShortWickOk = not useWickFilterAMinus or upperHighWick
+aMinusLongBreakOk = not useBreakFilterAMinus or breakStrongBearMove
+aMinusShortBreakOk = not useBreakFilterAMinus or breakStrongBullMove
+aMinusLongDayOk = not useDayTypeFilterAMinus or not strongShortDay
+aMinusShortDayOk = not useDayTypeFilterAMinus or not strongLongDay
+aMinusLongStrictOk = not useStrictAMinus or (aMinusLongWickOk and aMinusLongBreakOk and aMinusLongDayOk)
+aMinusShortStrictOk = not useStrictAMinus or (aMinusShortWickOk and aMinusShortBreakOk and aMinusShortDayOk)
+
+v2AMinusLongReady = v2AMinusLongBase and aMinusLongStrictOk
+v2AMinusShortReady = v2AMinusShortBase and aMinusShortStrictOk
+
+v2ALongBase = sessionAllowed and discount and liquidityLongIdea and structureLong
+v2AShortBase = sessionAllowed and premium and liquidityShortIdea and structureShort
+
+aMinusLongReady = useBaseV1SetupLogic ? v1AMinusLongBase : v2AMinusLongReady
+aMinusShortReady = useBaseV1SetupLogic ? v1AMinusShortBase : v2AMinusShortReady
+aLongBase = useBaseV1SetupLogic ? v1ALongBase : v2ALongBase
+aShortBase = useBaseV1SetupLogic ? v1AShortBase : v2AShortBase
+
+sweepLowAPlus = useSweepForAPlus and (sweepLowSwing or asiaLowSwept or (not na(prevAmericaLow) and low < prevAmericaLow))
+sweepHighAPlus = useSweepForAPlus and (sweepHighSwing or asiaHighSwept or (not na(prevAmericaHigh) and high > prevAmericaHigh))
+
+bullDisp = close > open and (close - open) > (high - low) * 0.6
+bearDisp = close < open and (open - close) > (high - low) * 0.6
+fvgUp = bar_index >= 2 and low > high[2]
+fvgDown = bar_index >= 2 and high < low[2]
+
+aPlusCoreScoreLong = (sweepLowAPlus ? 1 : 0) + (useDisplacementForAPlus and bullDisp ? 1 : 0) + (useFVGForAPlus and fvgUp ? 1 : 0)
+aPlusCoreScoreShort = (sweepHighAPlus ? 1 : 0) + (useDisplacementForAPlus and bearDisp ? 1 : 0) + (useFVGForAPlus and fvgDown ? 1 : 0)
+
+aPlusDayAlignLong = not useDayTypeContext or not strongShortDay
+aPlusDayAlignShort = not useDayTypeContext or not strongLongDay
+
+aPlusQualityLong = (sweepLowAPlus ? 1 : 0) + (bullDisp ? 1 : 0) + (fvgUp ? 1 : 0) + (retestLong ? 1 : 0) + (aPlusDayAlignLong ? 1 : 0)
+aPlusQualityShort = (sweepHighAPlus ? 1 : 0) + (bearDisp ? 1 : 0) + (fvgDown ? 1 : 0) + (retestShort ? 1 : 0) + (aPlusDayAlignShort ? 1 : 0)
+
+aPlusExtraLongOk = (not aPlusRequireRetest or retestLong) and (not aPlusRequireDayAlign or aPlusDayAlignLong)
+aPlusExtraShortOk = (not aPlusRequireRetest or retestShort) and (not aPlusRequireDayAlign or aPlusDayAlignShort)
+
+isAPlusLong = enableAPlus and aLongBase and aPlusCoreScoreLong >= aPlusMinScore and (not aPlusStrictMode or (aPlusQualityLong >= aPlusMinQualityScore and aPlusExtraLongOk))
+isAPlusShort = enableAPlus and aShortBase and aPlusCoreScoreShort >= aPlusMinScore and (not aPlusStrictMode or (aPlusQualityShort >= aPlusMinQualityScore and aPlusExtraShortOk))
+
+optionalLongFiltersOk = highWickLongFilterOk and moveBreakLongFilterOk and sessionModelLongOk and dayTypeLongOk
+optionalShortFiltersOk = highWickShortFilterOk and moveBreakShortFilterOk and sessionModelShortOk and dayTypeShortOk
+
+aLong = aLongBase and optionalLongFiltersOk
+aShort = aShortBase and optionalShortFiltersOk
+aMinusLong = aMinusLongReady and optionalLongFiltersOk
+aMinusShort = aMinusShortReady and optionalShortFiltersOk
+
+//==================================================
+// STACKED A- SIGNAL DETECTION
+//==================================================
+stackedWindow = stackedAMinusAllowOneGap ? stackedAMinusBars + 1 : stackedAMinusBars
+
+stackedCountLong = 0
+stackedCountShort = 0
+for i = 0 to stackedWindow - 1
+    stackedCountLong += aMinusLong[i] ? 1 : 0
+    stackedCountShort += aMinusShort[i] ? 1 : 0
+
+stackedAMinusLong = enableStackedAMinus and stackedCountLong >= stackedAMinusBars and stackedCountShort == 0
+stackedAMinusShort = enableStackedAMinus and stackedCountShort >= stackedAMinusBars and stackedCountLong == 0
+
+stacked2Window = stackedAMinusAllowOneGap ? stackedAMinus2Bars + 1 : stackedAMinus2Bars
+
+stacked2CountLong = 0
+stacked2CountShort = 0
+for i = 0 to stacked2Window - 1
+    stacked2CountLong += aMinusLong[i] ? 1 : 0
+    stacked2CountShort += aMinusShort[i] ? 1 : 0
+
+stackedAMinus2Long =
+     enableStackedAMinus2 and
+     stacked2CountLong >= stackedAMinus2Bars and
+     stackedCountLong < stackedAMinusBars and
+     stacked2CountShort == 0
+
+stackedAMinus2Short =
+     enableStackedAMinus2 and
+     stacked2CountShort >= stackedAMinus2Bars and
+     stackedCountShort < stackedAMinusBars and
+     stacked2CountLong == 0
+
+//==================================================
+// DOUBLE STACKED PATTERN DETECTION
+//==================================================
+var int lastAX2BarLong = na
+var int lastAX2BarShort = na
+var int lastAX3BarLong = na
+var int lastAX3BarShort = na
+
+doubleAX2LongBase =
+     enableStackPattern and
+     stackedAMinus2Long and
+     not na(lastAX2BarLong) and
+     (bar_index - lastAX2BarLong <= stackLookback)
+
+doubleAX2ShortBase =
+     enableStackPattern and
+     stackedAMinus2Short and
+     not na(lastAX2BarShort) and
+     (bar_index - lastAX2BarShort <= stackLookback)
+
+doubleAX3LongBase =
+     enableStackPattern and
+     stackedAMinusLong and
+     not na(lastAX3BarLong) and
+     (bar_index - lastAX3BarLong <= stackLookback)
+
+doubleAX3ShortBase =
+     enableStackPattern and
+     stackedAMinusShort and
+     not na(lastAX3BarShort) and
+     (bar_index - lastAX3BarShort <= stackLookback)
+
+doubleAX2Long =
+     doubleAX2LongBase and
+     not stackedAMinus2Short and
+     not stackedAMinusShort
+
+doubleAX2Short =
+     doubleAX2ShortBase and
+     not stackedAMinus2Long and
+     not stackedAMinusLong
+
+doubleAX3Long =
+     doubleAX3LongBase and
+     not stackedAMinusShort and
+     not stackedAMinus2Short
+
+doubleAX3Short =
+     doubleAX3ShortBase and
+     not stackedAMinusLong and
+     not stackedAMinus2Long
+
+if stackedAMinus2Long
+    lastAX2BarLong := bar_index
+if stackedAMinus2Short
+    lastAX2BarShort := bar_index
+if stackedAMinusLong
+    lastAX3BarLong := bar_index
+if stackedAMinusShort
+    lastAX3BarShort := bar_index
+
+stackPatternDash =
+     doubleAX3Long ? "A-x3x3 LONG" :
+     doubleAX3Short ? "A-x3x3 SHORT" :
+     doubleAX2Long ? "A-x2x2 LONG" :
+     doubleAX2Short ? "A-x2x2 SHORT" :
+     "NONE"
+
+//==================================================
+// SMART WICK DETECTION
+//==================================================
+validWickLong = lowerHighWick and close > open
+validWickShort = upperHighWick and close < open
+
+smartWickLongBase =
+     validWickLong and
+     (aMinusLongReady or aLongBase or stackedAMinus2Long or stackedAMinusLong)
+
+smartWickShortBase =
+     validWickShort and
+     (aMinusShortReady or aShortBase or stackedAMinus2Short or stackedAMinusShort)
+
+smartWickLong = smartWickLongBase and (not smartWickRequireStructure or structureLong)
+smartWickShort = smartWickShortBase and (not smartWickRequireStructure or structureShort)
+
+smartWickAX2Long = smartWickLong and stackedAMinus2Long
+smartWickAX2Short = smartWickShort and stackedAMinus2Short
+smartWickAX3Long = smartWickLong and stackedAMinusLong
+smartWickAX3Short = smartWickShort and stackedAMinusShort
+
+plotshape(showSmartWickLabels and smartWickLong, title="SMART WICK LONG", location=location.belowbar, color=color.new(color.green, 0), style=shape.labelup, size=size.small, text="SW", textcolor=color.white)
+plotshape(showSmartWickLabels and smartWickShort, title="SMART WICK SHORT", location=location.abovebar, color=color.new(color.red, 0), style=shape.labeldown, size=size.small, text="SW", textcolor=color.white)
+
+//==================================================
+// LIGHT STATS ENGINE
+//==================================================
+var int statsAPlusTotal = 0
+var int statsAPlusWin = 0
+var int statsAPlusLoss = 0
+var int statsAPlusBE = 0
+var int statsATotal = 0
+var int statsAWin = 0
+var int statsALoss = 0
+var int statsABE = 0
+var int statsAMinusEarlyTotal = 0
+var int statsAMinusEarlyWin = 0
+var int statsAMinusEarlyLoss = 0
+var int statsAMinusEarlyBE = 0
+var int statsAMinusEdgeTotal = 0
+var int statsAMinusEdgeWin = 0
+var int statsAMinusEdgeLoss = 0
+var int statsAMinusEdgeBE = 0
+
+var int statsStackedAMinusTotal = 0
+var int statsStackedAMinusWin = 0
+var int statsStackedAMinusLoss = 0
+var int statsStackedAMinusBE = 0
+
+var int statsStackedAMinus2Total = 0
+var int statsStackedAMinus2Win = 0
+var int statsStackedAMinus2Loss = 0
+var int statsStackedAMinus2BE = 0
+
+var int statsV1Total = 0
+var int statsV1Win = 0
+var int statsV1Loss = 0
+var int statsV1BE = 0
+
+var int statsV2Total = 0
+var int statsV2Win = 0
+var int statsV2Loss = 0
+var int statsV2BE = 0
+
+var int statsSmartWickTotal = 0
+var int statsSmartWickWin = 0
+var int statsSmartWickLoss = 0
+var int statsSmartWickBE = 0
+
+var int statsSWAX2Total = 0
+var int statsSWAX2Win = 0
+var int statsSWAX2Loss = 0
+var int statsSWAX2BE = 0
+
+var int statsSWAX3Total = 0
+var int statsSWAX3Win = 0
+var int statsSWAX3Loss = 0
+var int statsSWAX3BE = 0
+
+var int signalSWTotal = 0
+var int signalSWWin = 0
+var int signalSWLoss = 0
+
+var int signalSWX2Total = 0
+var int signalSWX2Win = 0
+var int signalSWX2Loss = 0
+
+var int signalSWX3Total = 0
+var int signalSWX3Win = 0
+var int signalSWX3Loss = 0
+
+// TOP SETUPS STATS
+var int topAX2Total = 0
+var int topAX2Win = 0
+var int topAX3Total = 0
+var int topAX3Win = 0
+
+// DOUBLE STACKED STATS
+var int statsDoubleAX2Total = 0
+var int statsDoubleAX2Win = 0
+var int statsDoubleAX2Loss = 0
+var int statsDoubleAX2BE = 0
+
+var int statsDoubleAX3Total = 0
+var int statsDoubleAX3Win = 0
+var int statsDoubleAX3Loss = 0
+var int statsDoubleAX3BE = 0
+
+//==================================================
+// SIGNAL STATS STATE
+//==================================================
+// Multi-signal mode (no blocking)
+var bool activeSignal = false
+var string activeSignalType = ""
+var string activeSignalDir = ""
+var float activeSignalEntry = na
+var float activeSignalSL = na
+var float activeSignalTP = na
+
+//==================================================
+// REV EXIT STATS
+//==================================================
+var int revExitTotal = 0
+var int revExitLongTotal = 0
+var int revExitShortTotal = 0
+var int revExitWin = 0
+var int revExitLoss = 0
+var int revExitBE = 0
+var float revExitNetProfit = 0.0
+
+
+//==================================================
+// SESSION MATRIX EDGE
+//==================================================
+sessionSetupLong =
+     doubleAX3Long ? "A-x3x3" :
+     doubleAX2Long ? "A-x2x2" :
+     stackedAMinusLong ? "A-x3" :
+     stackedAMinus2Long ? "A-x2" :
+     smartWickLong ? "SW" :
+     isAPlusLong ? "A+" :
+     aLong ? "A" :
+     aMinusLong ? "A-" :
+     "NONE"
+
+sessionSetupShort =
+     doubleAX3Short ? "A-x3x3" :
+     doubleAX2Short ? "A-x2x2" :
+     stackedAMinusShort ? "A-x3" :
+     stackedAMinus2Short ? "A-x2" :
+     smartWickShort ? "SW" :
+     isAPlusShort ? "A+" :
+     aShort ? "A" :
+     aMinusShort ? "A-" :
+     "NONE"
+
+var bool sessionBlockLong = false
+var bool sessionBlockShort = false
+var float sessionProbAdjustLong = 0.0
+var float sessionProbAdjustShort = 0.0
+
+sessionBlockLong := false
+sessionBlockShort := false
+sessionProbAdjustLong := 0.0
+sessionProbAdjustShort := 0.0
+
+if enableSessionMatrix
+    if asiaOn
+        if sessionSetupLong == "A-" or sessionSetupLong == "A-x3" or sessionSetupLong == "A-x3x3"
+            sessionBlockLong := true
+        else if sessionSetupLong == "A" or sessionSetupLong == "A+" or sessionSetupLong == "A-x2" or sessionSetupLong == "A-x2x2" or sessionSetupLong == "SW"
+            sessionProbAdjustLong := -sessionAsiaPenaltyEff
+
+        if sessionSetupShort == "A-" or sessionSetupShort == "A-x3" or sessionSetupShort == "A-x3x3"
+            sessionBlockShort := true
+        else if sessionSetupShort == "A" or sessionSetupShort == "A+" or sessionSetupShort == "A-x2" or sessionSetupShort == "A-x2x2" or sessionSetupShort == "SW"
+            sessionProbAdjustShort := -sessionAsiaPenaltyEff
+
+    if londonOn
+        if sessionSetupLong == "A+" or sessionSetupLong == "A-x3" or sessionSetupLong == "A-x3x3" or sessionSetupLong == "A-x2x2"
+            sessionProbAdjustLong := sessionLondonStrongEff
+        else if sessionSetupLong == "A" or sessionSetupLong == "A-x2" or sessionSetupLong == "SW"
+            sessionProbAdjustLong := sessionLondonBaseEff
+        else if sessionSetupLong == "A-"
+            sessionProbAdjustLong := -sessionAMinusPenaltyEff
+
+        if sessionSetupShort == "A+" or sessionSetupShort == "A-x3" or sessionSetupShort == "A-x3x3" or sessionSetupShort == "A-x2x2"
+            sessionProbAdjustShort := sessionLondonStrongEff
+        else if sessionSetupShort == "A" or sessionSetupShort == "A-x2" or sessionSetupShort == "SW"
+            sessionProbAdjustShort := sessionLondonBaseEff
+        else if sessionSetupShort == "A-"
+            sessionProbAdjustShort := -sessionAMinusPenaltyEff
+
+    if newYorkOn
+        if sessionSetupLong == "A+" or sessionSetupLong == "A-x3" or sessionSetupLong == "A-x3x3" or sessionSetupLong == "A-x2x2" or sessionSetupLong == "SW"
+            sessionProbAdjustLong := sessionNewYorkStrongEff
+        else if sessionSetupLong == "A" or sessionSetupLong == "A-x2"
+            sessionProbAdjustLong := sessionNewYorkBaseEff
+        else if sessionSetupLong == "A-"
+            sessionProbAdjustLong := -3.0
+
+        if sessionSetupShort == "A+" or sessionSetupShort == "A-x3" or sessionSetupShort == "A-x3x3" or sessionSetupShort == "A-x2x2" or sessionSetupShort == "SW"
+            sessionProbAdjustShort := sessionNewYorkStrongEff
+        else if sessionSetupShort == "A" or sessionSetupShort == "A-x2"
+            sessionProbAdjustShort := sessionNewYorkBaseEff
+        else if sessionSetupShort == "A-"
+            sessionProbAdjustShort := -3.0
+
+    if americaOn
+        if sessionSetupLong == "A-"
+            sessionBlockLong := true
+        else if sessionSetupLong != "NONE"
+            sessionProbAdjustLong := -sessionAmericaPenaltyEff
+
+        if sessionSetupShort == "A-"
+            sessionBlockShort := true
+        else if sessionSetupShort != "NONE"
+            sessionProbAdjustShort := -sessionAmericaPenaltyEff
+
+sessionMatrixLongOk = not enableSessionMatrix or not sessionBlockLong
+sessionMatrixShortOk = not enableSessionMatrix or not sessionBlockShort
+
+sessionStateText(_isBlock, _adj) =>
+    _isBlock ? "BLOCK" :
+     _adj > 0 ? "BOOST +" + str.tostring(_adj, "#.0") :
+     _adj < 0 ? "FILTER " + str.tostring(_adj, "#.0") :
+     "NEUTRAL"
+
+sessionEdgeDash =
+     (asiaOn ? "ASIA" : londonOn ? "LONDON" : newYorkOn ? "NY" : americaOn ? "AMERICA" : "OFF") +
+     " | " + atrMatrixMode +
+     " | L " + sessionStateText(sessionBlockLong, sessionProbAdjustLong) +
+     " | S " + sessionStateText(sessionBlockShort, sessionProbAdjustShort)
+
+//==================================================
+// PROBABILITY ENGINE V2
+//==================================================
+baseLongProbRaw = isAPlusLong ? 78.0 : aLongBase ? 64.0 : aMinusLongReady ? 56.0 : 30.0
+baseShortProbRaw = isAPlusShort ? 78.0 : aShortBase ? 64.0 : aMinusShortReady ? 56.0 : 30.0
+
+calcLearnWeight(_trades) =>
+    _trades < 20 ? 0.30 : _trades <= 50 ? 0.50 : 0.70
+
+calcObservedRate(_wins, _total, _fallback) =>
+    _total > 0 ? (_wins / _total) * 100.0 : _fallback
+
+aPlusObservedRate = calcObservedRate(statsAPlusWin, statsAPlusTotal, 78.0)
+aObservedRate = calcObservedRate(statsAWin, statsATotal, 64.0)
+aMinusEarlyObservedRate = calcObservedRate(statsAMinusEarlyWin, statsAMinusEarlyTotal, 52.0)
+aMinusEdgeObservedRate = calcObservedRate(statsAMinusEdgeWin, statsAMinusEdgeTotal, 58.0)
+stackedAMinusObservedRate = calcObservedRate(statsStackedAMinusWin, statsStackedAMinusTotal, 70.0)
+stackedAMinus2ObservedRate = calcObservedRate(statsStackedAMinus2Win, statsStackedAMinus2Total, 60.0)
+
+aPlusLearnWeight = calcLearnWeight(statsAPlusTotal)
+aLearnWeight = calcLearnWeight(statsATotal)
+aMinusEarlyLearnWeight = calcLearnWeight(statsAMinusEarlyTotal)
+aMinusEdgeLearnWeight = calcLearnWeight(statsAMinusEdgeTotal)
+stackedAMinusLearnWeight = calcLearnWeight(statsStackedAMinusTotal)
+stackedAMinus2LearnWeight = calcLearnWeight(statsStackedAMinus2Total)
+
+learnedAPlusProb = 78.0 * (1.0 - aPlusLearnWeight) + aPlusObservedRate * aPlusLearnWeight
+learnedAProb = 64.0 * (1.0 - aLearnWeight) + aObservedRate * aLearnWeight
+learnedAMinusEarlyProb = 52.0 * (1.0 - aMinusEarlyLearnWeight) + aMinusEarlyObservedRate * aMinusEarlyLearnWeight
+learnedAMinusEdgeProb = 58.0 * (1.0 - aMinusEdgeLearnWeight) + aMinusEdgeObservedRate * aMinusEdgeLearnWeight
+learnedStackedAMinusProb = 70.0 * (1.0 - stackedAMinusLearnWeight) + stackedAMinusObservedRate * stackedAMinusLearnWeight
+learnedStackedAMinus2Prob = 60.0 * (1.0 - stackedAMinus2LearnWeight) + stackedAMinus2ObservedRate * stackedAMinus2LearnWeight
+
+baseLongProb = (
+     not enableSelfLearning ? baseLongProbRaw :
+     stackedAMinusLong ? learnedStackedAMinusProb :
+     stackedAMinus2Long ? learnedStackedAMinus2Prob :
+     isAPlusLong ? learnedAPlusProb :
+     aLongBase ? learnedAProb :
+     (aMinusLongReady and useEarlyAMinus ? learnedAMinusEarlyProb :
+     aMinusLongReady and not useEarlyAMinus ? learnedAMinusEdgeProb :
+     baseLongProbRaw)
+)
+
+baseShortProb = (
+     not enableSelfLearning ? baseShortProbRaw :
+     stackedAMinusShort ? learnedStackedAMinusProb :
+     stackedAMinus2Short ? learnedStackedAMinus2Prob :
+     isAPlusShort ? learnedAPlusProb :
+     aShortBase ? learnedAProb :
+     (aMinusShortReady and useEarlyAMinus ? learnedAMinusEarlyProb :
+     aMinusShortReady and not useEarlyAMinus ? learnedAMinusEdgeProb :
+     baseShortProbRaw)
+)
+
+smartWickLongAdj = smartWickLong ? smartWickProbBoost : 0.0
+smartWickShortAdj = smartWickShort ? smartWickProbBoost : 0.0
+stackedAX2LongAdj = stackedAMinus2Long ? stackedAX2ProbBoost : 0.0
+stackedAX2ShortAdj = stackedAMinus2Short ? stackedAX2ProbBoost : 0.0
+stackedAX3LongAdj = stackedAMinusLong ? stackedAX3ProbBoost : 0.0
+stackedAX3ShortAdj = stackedAMinusShort ? stackedAX3ProbBoost : 0.0
+doubleAX2LongAdj = useDoubleAX2ProbBoost and doubleAX2Long ? doubleAX2ProbBoost : 0.0
+doubleAX2ShortAdj = useDoubleAX2ProbBoost and doubleAX2Short ? doubleAX2ProbBoost : 0.0
+
+zoneLongAdj = discount ? 6.0 : premium ? -6.0 : 0.0
+zoneShortAdj = premium ? 6.0 : discount ? -6.0 : 0.0
+liquidityLongAdj = liquidityLongIdea ? 4.0 : -2.0
+liquidityShortAdj = liquidityShortIdea ? 4.0 : -2.0
+structureLongAdj = structureLong ? 5.0 : aMinusLongReady ? 1.0 : 0.0
+structureShortAdj = structureShort ? 5.0 : aMinusShortReady ? 1.0 : 0.0
+strengthLongAdj = bullStrongConfirmed ? 3.0 : 0.0
+strengthShortAdj = bearWeakConfirmed ? 3.0 : 0.0
+sweepLongAdj = useAsiaSweepBoost and asiaLowSweptDone ? asiaSweepProbBoost : 0.0
+sweepShortAdj = useAsiaSweepBoost and asiaHighSweptDone ? asiaSweepProbBoost : 0.0
+dispLongAdj = bullDisp ? 2.0 : 0.0
+dispShortAdj = bearDisp ? 2.0 : 0.0
+fvgLongAdj = fvgUp ? 2.0 : 0.0
+fvgShortAdj = fvgDown ? 2.0 : 0.0
+retestLongAdj = retestLong ? 2.0 : 0.0
+retestShortAdj = retestShort ? 2.0 : 0.0
+
+longProb = clamp(baseLongProb + zoneLongAdj + liquidityLongAdj + structureLongAdj + strengthLongAdj + longDayBoost + sweepLongAdj + highWickLongBoost + moveBreakLongBoost + dispLongAdj + fvgLongAdj + retestLongAdj + adaptiveLongBoost + smartWickLongAdj + stackedAX2LongAdj + stackedAX3LongAdj + doubleAX2LongAdj + sessionProbAdjustLong, 5.0, 95.0)
+shortProb = clamp(baseShortProb + zoneShortAdj + liquidityShortAdj + structureShortAdj + strengthShortAdj + shortDayBoost + sweepShortAdj + highWickShortBoost + moveBreakShortBoost + dispShortAdj + fvgShortAdj + retestShortAdj + adaptiveShortBoost + smartWickShortAdj + stackedAX2ShortAdj + stackedAX3ShortAdj + doubleAX2ShortAdj + sessionProbAdjustShort, 5.0, 95.0)
+
+confidenceLong = clamp(
+     (discount ? 20.0 : premium ? -10.0 : 0.0) +
+     (liquidityLongIdea ? 20.0 : 0.0) +
+     (bosUp ? 25.0 : chochUp ? 18.0 : 0.0) +
+     (bullDisp ? 12.0 : 0.0) +
+     (fvgUp ? 8.0 : 0.0) +
+     (retestLong ? 10.0 : 0.0) +
+     (lowerHighWick ? 5.0 : 0.0) +
+     (strongLongDay ? 10.0 : confirmedLongDay ? 6.0 : earlyLongDay ? 3.0 : 0.0) +
+     (sessionLongEvent ? 5.0 : 0.0),
+     0.0, 100.0)
+
+confidenceShort = clamp(
+     (premium ? 20.0 : discount ? -10.0 : 0.0) +
+     (liquidityShortIdea ? 20.0 : 0.0) +
+     (bosDown ? 25.0 : chochDown ? 18.0 : 0.0) +
+     (bearDisp ? 12.0 : 0.0) +
+     (fvgDown ? 8.0 : 0.0) +
+     (retestShort ? 10.0 : 0.0) +
+     (upperHighWick ? 5.0 : 0.0) +
+     (strongShortDay ? 10.0 : confirmedShortDay ? 6.0 : earlyShortDay ? 3.0 : 0.0) +
+     (sessionShortEvent ? 5.0 : 0.0),
+     0.0, 100.0)
+
+requiredConfidenceLong =
+     isAPlusLong ? confidenceFilterAPlusMin :
+     aLongBase ? confidenceFilterAMin :
+     aMinusLongReady ? confidenceFilterAMinusMin :
+     confidenceFilterMin
+
+requiredConfidenceShort =
+     isAPlusShort ? confidenceFilterAPlusMin :
+     aShortBase ? confidenceFilterAMin :
+     aMinusShortReady ? confidenceFilterAMinusMin :
+     confidenceFilterMin
+
+confidenceLongOk = not useConfidenceFilter or confidenceLong >= requiredConfidenceLong
+confidenceShortOk = not useConfidenceFilter or confidenceShort >= requiredConfidenceShort
+currentConfidence = math.max(confidenceLong, confidenceShort)
+
+//==================================================
+// PRO REVERSAL EXIT LOGIC
+//==================================================
+exitCondLong_1 = structureShort
+exitCondLong_2 = upperHighWick
+exitCondLong_3 = bearWeakConfirmed
+exitCondLong_4 = breakStrongBullMove
+
+exitLongScore =
+     (exitCondLong_1 ? 1 : 0) +
+     (exitCondLong_2 ? 1 : 0) +
+     (exitCondLong_3 ? 1 : 0) +
+     (exitCondLong_4 ? 1 : 0)
+
+exitLongPro = enableProExit and exitLongScore >= proExitMinSignals and (not proExitUseConfidence or confidenceShort >= proExitConfidenceMin)
+
+exitCondShort_1 = structureLong
+exitCondShort_2 = lowerHighWick
+exitCondShort_3 = bullStrongConfirmed
+exitCondShort_4 = breakStrongBearMove
+
+exitShortScore =
+     (exitCondShort_1 ? 1 : 0) +
+     (exitCondShort_2 ? 1 : 0) +
+     (exitCondShort_3 ? 1 : 0) +
+     (exitCondShort_4 ? 1 : 0)
+
+exitShortPro = enableProExit and exitShortScore >= proExitMinSignals and (not proExitUseConfidence or confidenceLong >= proExitConfidenceMin)
+
+//==================================================
+// SCORE = QUALITY, NOT DECISION
+//==================================================
+scoreDayLong = strongLongDay ? 4 : confirmedLongDay ? 3 : earlyLongDay ? 1 : strongShortDay ? -4 : confirmedShortDay ? -3 : earlyShortDay ? -1 : 0
+scoreDayShort = strongShortDay ? 4 : confirmedShortDay ? 3 : earlyShortDay ? 1 : strongLongDay ? -4 : confirmedLongDay ? -3 : earlyLongDay ? -1 : 0
+scoreZoneLong = discount ? 2 : premium ? -2 : 0
+scoreZoneShort = premium ? 2 : discount ? -2 : 0
+scoreLiquidityLong = liquidityLongIdea ? 2 : 0
+scoreLiquidityShort = liquidityShortIdea ? 2 : 0
+scoreStructureLong = structureLong ? 3 : 0
+scoreStructureShort = structureShort ? 3 : 0
+scoreStrengthLong = bullStrongConfirmed ? 1 : 0
+scoreStrengthShort = bearWeakConfirmed ? 1 : 0
+scoreBreakLong = breakStrongBearMove ? (bearBreakLevel == 3 ? 3 : bearBreakLevel == 2 ? 2 : 1) : 0
+scoreBreakShort = breakStrongBullMove ? (bullBreakLevel == 3 ? 3 : bullBreakLevel == 2 ? 2 : 1) : 0
+scoreWickLong = lowerHighWick ? 1 : 0
+scoreWickShort = upperHighWick ? 1 : 0
+scoreSmartWickLong = smartWickLong ? smartWickScoreBoost : 0
+scoreSmartWickShort = smartWickShort ? smartWickScoreBoost : 0
+scoreProbLong = longProb >= 75 ? 2 : longProb >= 60 ? 1 : 0
+scoreProbShort = shortProb >= 75 ? 2 : shortProb >= 60 ? 1 : 0
+
+totalScoreLong = scoreDayLong + scoreZoneLong + scoreLiquidityLong + scoreStructureLong + scoreStrengthLong + scoreBreakLong + scoreWickLong + scoreSmartWickLong + scoreProbLong
+totalScoreShort = scoreDayShort + scoreZoneShort + scoreLiquidityShort + scoreStructureShort + scoreStrengthShort + scoreBreakShort + scoreWickShort + scoreSmartWickShort + scoreProbShort
+
+scoreLongOk = not useScoreAsFilter or totalScoreLong >= scoreFilterMin
+scoreShortOk = not useScoreAsFilter or totalScoreShort >= scoreFilterMin
+
+aLong := aLong and scoreLongOk and confidenceLongOk and sessionMatrixLongOk
+aShort := aShort and scoreShortOk and confidenceShortOk and sessionMatrixShortOk
+aMinusLong := aMinusLong and scoreLongOk and confidenceLongOk and sessionMatrixLongOk
+aMinusShort := aMinusShort and scoreShortOk and confidenceShortOk and sessionMatrixShortOk
+
+//==================================================
+// SESSION RESET CLOSE (NEW FEATURE)
+//==================================================
+closePrevSessionTrade = input.bool(false, "Close Trade On New Session")
+
+var string entrySession = ""
+
+currentSessionName =
+     asiaOn ? "ASIA" :
+     londonOn ? "LONDON" :
+     newYorkOn ? "NEWYORK" :
+     americaOn ? "AMERICA" :
+     "OFF"
+
+newSessionStart = asiaStartBar or londonStartBar or newYorkStartBar or americaStartBar
+
+// Save session when trade opens
+if (strategy.position_size != 0 and strategy.position_size[1] == 0)
+    entrySession := currentSessionName
+
+// Close trade if new session started and it's different
+if closePrevSessionTrade and strategy.position_size != 0 and newSessionStart and entrySession != currentSessionName
+    strategy.close_all(comment="Session Reset")
+
+//==================================================
+// DAILY DISCIPLINE
+//==================================================
+var int setupsToday = 0
+var bool dayLocked = false
+
+if newDay
+    setupsToday := 0
+    dayLocked := false
+
+canTakeNewSetup = not dayLocked and (not oneSetupPerDay or setupsToday < 1)
+
+useV1EntryGlobal =
+     entryBehavior == "V1" ? true :
+     entryBehavior == "V2" ? false :
+     (useDoubleAX3V1Priority and (doubleAX3Long or doubleAX3Short)) ? true :
+     (enableSWx3V1Mode and (smartWickAX3Long or smartWickAX3Short)) ? true :
+     adaptiveMode == "AGGRESSIVE" ? true :
+     adaptiveMode == "SNIPER" ? false :
+     useEarlyAMinus and (aMinusLong or aMinusShort)
+
+currentVEngine = useV1EntryGlobal ? "V1" : "V2"
+
+//==================================================
+// TRADE STATE
+//==================================================
+var float activeEntry = na
+var float activeSL = na
+var float activeTP = na
+var float activePartial = na
+var float activeQtyPercent = na
+var float activeRR = na
+var bool beArmed = false
+var string setupClass = ""
+var string activeOrderType = "MARKET"
+var string activeVEngine = ""
+var string lastClosedVEngine = ""
+var float displayEntry = na
+var float displaySL = na
+var float displayTP = na
+var float displayPartial = na
+var string displayDir = ""
+var bool lastExitWasRev = false
+var string lastRevExitDirection = ""
+
+//==================================================
+// PENDING ORDER STATE
+//==================================================
+var bool pendingOrder = false
+var string pendingDirection = ""
+var string pendingSetupClass = ""
+var float pendingRetestPrice = na
+var float pendingSL = na
+var float pendingTP = na
+var float pendingPartial = na
+var float pendingQtyPercent = na
+var float pendingRR = na
+var int pendingSignalBar = na
+
+//==================================================
+// BUILD TRADE PLAN
+//==================================================
+useRetestForLong = entryMode == "RETEST"
+useRetestForShort = entryMode == "RETEST"
+
+if pendingOrder and not na(pendingSignalBar) and bar_index - pendingSignalBar > retestWindowBars
+    pendingOrder := false
+    pendingDirection := ""
+    pendingSetupClass := ""
+    pendingRetestPrice := na
+    pendingSL := na
+    pendingTP := na
+    pendingPartial := na
+    pendingQtyPercent := na
+    pendingRR := na
+    pendingSignalBar := na
+
+if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
+    smartWickLongEntry = useSmartWickEntry and smartWickLong and not smartWickShort and sessionMatrixLongOk
+    smartWickShortEntry = useSmartWickEntry and smartWickShort and not smartWickLong and sessionMatrixShortOk
+    useV1Entry = useV1EntryGlobal
+
+    if smartWickLongEntry and (useV1Entry ? true : not na(lastSwingLow))
+        tmpEntry = close
+        tmpSL = lastSwingLow
+        tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrA
+        tmpRR = calcLongRR(tmpEntry, tmpSL, tmpTP)
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry + (activeEntry - activeSL) * partialAtR
+        activeQtyPercent := qtyA
+        activeRR := tmpRR
+        beArmed := false
+        setupClass := smartWickAX3Long ? "SW + A-x3 LONG" : smartWickAX2Long ? "SW + A-x2 LONG" : "SMART WICK LONG"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+    else if smartWickShortEntry and (useV1Entry ? true : not na(lastSwingHigh))
+        tmpEntry = close
+        tmpSL = lastSwingHigh
+        tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrA
+        tmpRR = calcShortRR(tmpEntry, tmpSL, tmpTP)
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry - (activeSL - activeEntry) * partialAtR
+        activeQtyPercent := qtyA
+        activeRR := tmpRR
+        beArmed := false
+        setupClass := smartWickAX3Short ? "SW + A-x3 SHORT" : smartWickAX2Short ? "SW + A-x2 SHORT" : "SMART WICK SHORT"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+    else if aLong and (useV1Entry ? true : not na(lastSwingLow))
+        tmpEntry = close
+        tmpSL = lastSwingLow
+        tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrA
+        tmpRR = calcLongRR(tmpEntry, tmpSL, tmpTP)
+        tmpSetupClass = isAPlusLong ? "A+ LONG" : "A LONG"
+        tmpRetestPrice = not na(lastSwingHigh) ? lastSwingHigh : close
+
+        if useRetestForLong
+            pendingOrder := true
+            pendingDirection := "LONG"
+            pendingSetupClass := tmpSetupClass
+            pendingRetestPrice := tmpRetestPrice
+            pendingSL := tmpSL
+            pendingTP := tmpTP
+            pendingPartial := tmpRetestPrice + (tmpRetestPrice - tmpSL) * partialAtR
+            pendingQtyPercent := qtyA
+            pendingRR := calcLongRR(tmpRetestPrice, tmpSL, tmpTP)
+            pendingSignalBar := bar_index
+        else
+            activeEntry := tmpEntry
+            activeSL := tmpSL
+            activeTP := tmpTP
+            activePartial := activeEntry + (activeEntry - activeSL) * partialAtR
+            activeQtyPercent := qtyA
+            activeRR := tmpRR
+            beArmed := false
+            setupClass := tmpSetupClass
+            activeOrderType := "MARKET"
+            setupsToday += 1
+            if oneSetupPerDay
+                dayLocked := true
+
+    else if aShort and (useV1Entry ? true : not na(lastSwingHigh))
+        tmpEntry = close
+        tmpSL = lastSwingHigh
+        tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrA
+        tmpRR = calcShortRR(tmpEntry, tmpSL, tmpTP)
+        tmpSetupClass = isAPlusShort ? "A+ SHORT" : "A SHORT"
+        tmpRetestPrice = not na(lastSwingLow) ? lastSwingLow : close
+
+        if useRetestForShort
+            pendingOrder := true
+            pendingDirection := "SHORT"
+            pendingSetupClass := tmpSetupClass
+            pendingRetestPrice := tmpRetestPrice
+            pendingSL := tmpSL
+            pendingTP := tmpTP
+            pendingPartial := tmpRetestPrice - (tmpSL - tmpRetestPrice) * partialAtR
+            pendingQtyPercent := qtyA
+            pendingRR := calcShortRR(tmpRetestPrice, tmpSL, tmpTP)
+            pendingSignalBar := bar_index
+        else
+            activeEntry := tmpEntry
+            activeSL := tmpSL
+            activeTP := tmpTP
+            activePartial := activeEntry - (activeSL - activeEntry) * partialAtR
+            activeQtyPercent := qtyA
+            activeRR := tmpRR
+            beArmed := false
+            setupClass := tmpSetupClass
+            activeOrderType := "MARKET"
+            setupsToday += 1
+            if oneSetupPerDay
+                dayLocked := true
+
+    else if stackedAMinusLong and sessionMatrixLongOk and (useV1Entry ? true : not na(lastSwingLow))
+        tmpEntry = close
+        tmpSL = lastSwingLow
+        tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrA
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry + (activeEntry - activeSL) * partialAtR
+        activeQtyPercent := qtyA
+        activeRR := calcLongRR(tmpEntry, tmpSL, tmpTP)
+        beArmed := false
+        setupClass := doubleAX3Long ? "DOUBLE A-x3 LONG" : "STACKED A- LONG"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+    else if stackedAMinusShort and sessionMatrixShortOk and (useV1Entry ? true : not na(lastSwingHigh))
+        tmpEntry = close
+        tmpSL = lastSwingHigh
+        tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrA
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry - (activeSL - activeEntry) * partialAtR
+        activeQtyPercent := qtyA
+        activeRR := calcShortRR(tmpEntry, tmpSL, tmpTP)
+        beArmed := false
+        setupClass := doubleAX3Short ? "DOUBLE A-x3 SHORT" : "STACKED A- SHORT"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+    else if stackedAMinus2Long and sessionMatrixLongOk and (useV1Entry ? true : not na(lastSwingLow))
+        tmpEntry = close
+        tmpSL = lastSwingLow
+        tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrAMinus
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry + (activeEntry - activeSL) * partialAtR
+        activeQtyPercent := qtyAMinus
+        activeRR := calcLongRR(tmpEntry, tmpSL, tmpTP)
+        beArmed := false
+        setupClass := doubleAX2Long ? "DOUBLE A-x2 LONG" : "STACKED A- x2 LONG"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+    else if stackedAMinus2Short and sessionMatrixShortOk and (useV1Entry ? true : not na(lastSwingHigh))
+        tmpEntry = close
+        tmpSL = lastSwingHigh
+        tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrAMinus
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry - (activeSL - activeEntry) * partialAtR
+        activeQtyPercent := qtyAMinus
+        activeRR := calcShortRR(tmpEntry, tmpSL, tmpTP)
+        beArmed := false
+        setupClass := doubleAX2Short ? "DOUBLE A-x2 SHORT" : "STACKED A- x2 SHORT"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+    else if aMinusLong and (useV1Entry ? true : not na(lastSwingLow))
+        tmpEntry = close
+        tmpSL = lastSwingLow
+        tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrAMinus
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry + (activeEntry - activeSL) * partialAtR
+        activeQtyPercent := qtyAMinus
+        activeRR := calcLongRR(tmpEntry, tmpSL, tmpTP)
+        beArmed := false
+        setupClass := useEarlyAMinus ? "A- EARLY LONG" : "A- EDGE LONG"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+    else if aMinusShort and (useV1Entry ? true : not na(lastSwingHigh))
+        tmpEntry = close
+        tmpSL = lastSwingHigh
+        tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrAMinus
+        activeEntry := tmpEntry
+        activeSL := tmpSL
+        activeTP := tmpTP
+        activePartial := activeEntry - (activeSL - activeEntry) * partialAtR
+        activeQtyPercent := qtyAMinus
+        activeRR := calcShortRR(tmpEntry, tmpSL, tmpTP)
+        beArmed := false
+        setupClass := useEarlyAMinus ? "A- EARLY SHORT" : "A- EDGE SHORT"
+        activeOrderType := "MARKET"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+
+if pendingOrder and strategy.opentrades < maxOpenTrades
+    if pendingDirection == "LONG" and low <= pendingRetestPrice
+        activeEntry := pendingRetestPrice
+        activeSL := pendingSL
+        activeTP := pendingTP
+        activePartial := pendingPartial
+        activeQtyPercent := pendingQtyPercent
+        activeRR := pendingRR
+        beArmed := false
+        setupClass := pendingSetupClass
+        activeOrderType := "LIMIT"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+        pendingOrder := false
+        pendingDirection := ""
+        pendingSetupClass := ""
+        pendingRetestPrice := na
+        pendingSL := na
+        pendingTP := na
+        pendingPartial := na
+        pendingQtyPercent := na
+        pendingRR := na
+        pendingSignalBar := na
+
+    else if pendingDirection == "SHORT" and high >= pendingRetestPrice
+        activeEntry := pendingRetestPrice
+        activeSL := pendingSL
+        activeTP := pendingTP
+        activePartial := pendingPartial
+        activeQtyPercent := pendingQtyPercent
+        activeRR := pendingRR
+        beArmed := false
+        setupClass := pendingSetupClass
+        activeOrderType := "LIMIT"
+        activeVEngine := useV1EntryGlobal ? "V1" : "V2"
+        setupsToday += 1
+        if oneSetupPerDay
+            dayLocked := true
+        pendingOrder := false
+        pendingDirection := ""
+        pendingSetupClass := ""
+        pendingRetestPrice := na
+        pendingSL := na
+        pendingTP := na
+        pendingPartial := na
+        pendingQtyPercent := na
+        pendingRR := na
+        pendingSignalBar := na
+
+//==================================================
+// ENTRY / EXITS
+//==================================================
+orderQty = not na(activeQtyPercent) ? calcQtyFromEquity(activeQtyPercent) : na
+
+if strategy.opentrades < maxOpenTrades and not na(activeEntry) and not na(activeSL) and not na(activeTP) and not na(activePartial) and not na(orderQty) and orderQty > 0
+    if str.contains(setupClass, "LONG")
+        if activeOrderType == "LIMIT"
+            strategy.entry("LONG", strategy.long, qty=orderQty, limit=activeEntry)
+        else
+            strategy.entry("LONG", strategy.long, qty=orderQty)
+        strategy.exit("LONG PARTIAL", "LONG", stop=activeSL, limit=activePartial, qty_percent=50)
+        strategy.exit("LONG FINAL", "LONG", stop=activeSL, limit=activeTP)
+
+    if str.contains(setupClass, "SHORT")
+        if activeOrderType == "LIMIT"
+            strategy.entry("SHORT", strategy.short, qty=orderQty, limit=activeEntry)
+        else
+            strategy.entry("SHORT", strategy.short, qty=orderQty)
+        strategy.exit("SHORT PARTIAL", "SHORT", stop=activeSL, limit=activePartial, qty_percent=50)
+        strategy.exit("SHORT FINAL", "SHORT", stop=activeSL, limit=activeTP)
+
+//==================================================
+// STACKED OPPOSITE EXIT (A-x2 против позиции)
+//==================================================
+useStackedOppExit = input.bool(true, "Use A-x2 Opposite Exit")
+stackedOppExitNeedConfidence = input.bool(false, "A-x2 Exit Needs Confidence")
+stackedOppExitConfidenceMin = input.int(60, "A-x2 Exit Confidence Min", minval=0, maxval=100)
+
+exitLongStackedRaw =
+     strategy.position_size > 0 and
+     stackedAMinus2Short
+
+exitShortStackedRaw =
+     strategy.position_size < 0 and
+     stackedAMinus2Long
+
+exitLongStacked =
+     exitLongStackedRaw and
+     (not stackedOppExitNeedConfidence or confidenceShort >= stackedOppExitConfidenceMin)
+
+exitShortStacked =
+     exitShortStackedRaw and
+     (not stackedOppExitNeedConfidence or confidenceLong >= stackedOppExitConfidenceMin)
+
+if useStackedOppExit
+    if exitLongStacked
+        strategy.close("LONG", comment="A-x2 Opp Exit")
+    if exitShortStacked
+        strategy.close("SHORT", comment="A-x2 Opp Exit")
+
+//==================================================
+// BREAK EVEN
+//==================================================
+if useBreakEven
+    if strategy.position_size > 0 and not na(activeEntry) and not na(activeSL)
+        oneRLong = activeEntry + (activeEntry - activeSL) * beAtR
+        if high >= oneRLong
+            beArmed := true
+
+    if strategy.position_size < 0 and not na(activeEntry) and not na(activeSL)
+        oneRShort = activeEntry - (activeSL - activeEntry) * beAtR
+        if low <= oneRShort
+            beArmed := true
+
+    if strategy.position_size > 0 and beArmed and not na(activeTP)
+        strategy.exit("LONG FINAL", "LONG", stop=activeEntry, limit=activeTP)
+
+    if strategy.position_size < 0 and beArmed and not na(activeTP)
+        strategy.exit("SHORT FINAL", "SHORT", stop=activeEntry, limit=activeTP)
+
+//==================================================
+// PRO EXIT LABELS
+//==================================================
+revExitLongNow = strategy.position_size > 0 and exitLongPro
+revExitShortNow = strategy.position_size < 0 and exitShortPro
+
+plotshape(showRevExitLabel and revExitLongNow, title="REV EXIT LONG", location=location.abovebar, style=shape.labeldown, color=color.orange, text="REV EXIT LONG", textcolor=color.white)
+plotshape(showRevExitLabel and revExitShortNow, title="REV EXIT SHORT", location=location.belowbar, style=shape.labelup, color=color.orange, text="REV EXIT SHORT", textcolor=color.white)
+
+//==================================================
+// PRO EXIT EXECUTION
+//==================================================
+if strategy.position_size > 0 and exitLongPro
+    lastExitWasRev := true
+    lastRevExitDirection := "LONG"
+    strategy.close("LONG", comment="REV EXIT")
+
+if strategy.position_size < 0 and exitShortPro
+    lastExitWasRev := true
+    lastRevExitDirection := "SHORT"
+    strategy.close("SHORT", comment="REV EXIT")
+
+//==================================================
+// RESET / STATS UPDATE
+//==================================================
+if enableSignalStats
+    if smartWickAX3Long
+        activeSignal := true
+        activeSignalType := "SWx3"
+        activeSignalDir := "LONG"
+        activeSignalEntry := close
+        activeSignalSL := low
+        activeSignalTP := close + (close - low) * signalStatsRR
+        signalSWX3Total += 1
+    else if smartWickAX3Short
+        activeSignal := true
+        activeSignalType := "SWx3"
+        activeSignalDir := "SHORT"
+        activeSignalEntry := close
+        activeSignalSL := high
+        activeSignalTP := close - (high - close) * signalStatsRR
+        signalSWX3Total += 1
+    else if smartWickAX2Long
+        activeSignal := true
+        activeSignalType := "SWx2"
+        activeSignalDir := "LONG"
+        activeSignalEntry := close
+        activeSignalSL := low
+        activeSignalTP := close + (close - low) * signalStatsRR
+        signalSWX2Total += 1
+    else if smartWickAX2Short
+        activeSignal := true
+        activeSignalType := "SWx2"
+        activeSignalDir := "SHORT"
+        activeSignalEntry := close
+        activeSignalSL := high
+        activeSignalTP := close - (high - close) * signalStatsRR
+        signalSWX2Total += 1
+    else if smartWickLong
+        activeSignal := true
+        activeSignalType := "SW"
+        activeSignalDir := "LONG"
+        activeSignalEntry := close
+        activeSignalSL := low
+        activeSignalTP := close + (close - low) * signalStatsRR
+        signalSWTotal += 1
+    else if smartWickShort
+        activeSignal := true
+        activeSignalType := "SW"
+        activeSignalDir := "SHORT"
+        activeSignalEntry := close
+        activeSignalSL := high
+        activeSignalTP := close - (high - close) * signalStatsRR
+        signalSWTotal += 1
+
+if enableSignalStats and activeSignal
+    if activeSignalDir == "LONG"
+        hitSignalTP = high >= activeSignalTP
+        hitSignalSL = low <= activeSignalSL
+        if hitSignalTP and not hitSignalSL
+            if activeSignalType == "SW"
+                signalSWWin += 1
+            else if activeSignalType == "SWx2"
+                signalSWX2Win += 1
+            else if activeSignalType == "SWx3"
+                signalSWX3Win += 1
+            activeSignal := false
+            activeSignalType := ""
+            activeSignalDir := ""
+            activeSignalEntry := na
+            activeSignalSL := na
+            activeSignalTP := na
+        else if hitSignalSL and not hitSignalTP
+            if activeSignalType == "SW"
+                signalSWLoss += 1
+            else if activeSignalType == "SWx2"
+                signalSWX2Loss += 1
+            else if activeSignalType == "SWx3"
+                signalSWX3Loss += 1
+            activeSignal := false
+            activeSignalType := ""
+            activeSignalDir := ""
+            activeSignalEntry := na
+            activeSignalSL := na
+            activeSignalTP := na
+    else if activeSignalDir == "SHORT"
+        hitSignalTP = low <= activeSignalTP
+        hitSignalSL = high >= activeSignalSL
+        if hitSignalTP and not hitSignalSL
+            if activeSignalType == "SW"
+                signalSWWin += 1
+            else if activeSignalType == "SWx2"
+                signalSWX2Win += 1
+            else if activeSignalType == "SWx3"
+                signalSWX3Win += 1
+            activeSignal := false
+            activeSignalType := ""
+            activeSignalDir := ""
+            activeSignalEntry := na
+            activeSignalSL := na
+            activeSignalTP := na
+        else if hitSignalSL and not hitSignalTP
+            if activeSignalType == "SW"
+                signalSWLoss += 1
+            else if activeSignalType == "SWx2"
+                signalSWX2Loss += 1
+            else if activeSignalType == "SWx3"
+                signalSWX3Loss += 1
+            activeSignal := false
+            activeSignalType := ""
+            activeSignalDir := ""
+            activeSignalEntry := na
+            activeSignalSL := na
+            activeSignalTP := na
+
+justClosed = strategy.position_size == 0 and strategy.position_size[1] != 0
+if justClosed
+    tradePnlDelta = strategy.netprofit - strategy.netprofit[1]
+    closedIsWin = tradePnlDelta > 0
+    closedIsLoss = tradePnlDelta < 0
+    closedIsBE = tradePnlDelta == 0
+
+    lastClosedVEngine := activeVEngine
+    if activeVEngine == "V1"
+        statsV1Total += 1
+        statsV1Win += closedIsWin ? 1 : 0
+        statsV1Loss += closedIsLoss ? 1 : 0
+        statsV1BE += closedIsBE ? 1 : 0
+    else if activeVEngine == "V2"
+        statsV2Total += 1
+        statsV2Win += closedIsWin ? 1 : 0
+        statsV2Loss += closedIsLoss ? 1 : 0
+        statsV2BE += closedIsBE ? 1 : 0
+
+    if lastExitWasRev
+        revExitTotal += 1
+        revExitLongTotal += lastRevExitDirection == "LONG" ? 1 : 0
+        revExitShortTotal += lastRevExitDirection == "SHORT" ? 1 : 0
+        revExitWin += closedIsWin ? 1 : 0
+        revExitLoss += closedIsLoss ? 1 : 0
+        revExitBE += closedIsBE ? 1 : 0
+        revExitNetProfit += tradePnlDelta
+        lastExitWasRev := false
+        lastRevExitDirection := ""
+
+    if str.contains(setupClass, "DOUBLE A-x3")
+        statsDoubleAX3Total += 1
+        statsDoubleAX3Win += closedIsWin ? 1 : 0
+        statsDoubleAX3Loss += closedIsLoss ? 1 : 0
+        statsDoubleAX3BE += closedIsBE ? 1 : 0
+    else if str.contains(setupClass, "DOUBLE A-x2")
+        statsDoubleAX2Total += 1
+        statsDoubleAX2Win += closedIsWin ? 1 : 0
+        statsDoubleAX2Loss += closedIsLoss ? 1 : 0
+        statsDoubleAX2BE += closedIsBE ? 1 : 0
+    else if str.contains(setupClass, "SW + A-x2")
+        statsSWAX2Total += 1
+        statsSWAX2Win += closedIsWin ? 1 : 0
+        statsSWAX2Loss += closedIsLoss ? 1 : 0
+        statsSWAX2BE += closedIsBE ? 1 : 0
+    else if str.contains(setupClass, "SW + A-x3")
+        statsSWAX3Total += 1
+        statsSWAX3Win += closedIsWin ? 1 : 0
+        statsSWAX3Loss += closedIsLoss ? 1 : 0
+        statsSWAX3BE += closedIsBE ? 1 : 0
+    else if str.contains(setupClass, "STACKED A- x2")
+        statsStackedAMinus2Total += 1
+        statsStackedAMinus2Win += closedIsWin ? 1 : 0
+        statsStackedAMinus2Loss += closedIsLoss ? 1 : 0
+        statsStackedAMinus2BE += closedIsBE ? 1 : 0
+        topAX2Total += 1
+        topAX2Win += closedIsWin ? 1 : 0
+    else if str.contains(setupClass, "STACKED A-")
+        statsStackedAMinusTotal += 1
+        statsStackedAMinusWin += closedIsWin ? 1 : 0
+        statsStackedAMinusLoss += closedIsLoss ? 1 : 0
+        statsStackedAMinusBE += closedIsBE ? 1 : 0
+        topAX3Total += 1
+        topAX3Win += closedIsWin ? 1 : 0
+    else if str.contains(setupClass, "SMART WICK")
+        statsSmartWickTotal += 1
+        statsSmartWickWin += closedIsWin ? 1 : 0
+        statsSmartWickLoss += closedIsLoss ? 1 : 0
+        statsSmartWickBE += closedIsBE ? 1 : 0
+    else if str.contains(setupClass, "A+ ")
+        statsAPlusTotal += 1
+        statsAPlusWin += closedIsWin ? 1 : 0
+        statsAPlusLoss += closedIsLoss ? 1 : 0
+        statsAPlusBE += closedIsBE ? 1 : 0
+    else if setupClass == "A LONG" or setupClass == "A SHORT"
+        statsATotal += 1
+        statsAWin += closedIsWin ? 1 : 0
+        statsALoss += closedIsLoss ? 1 : 0
+        statsABE += closedIsBE ? 1 : 0
+    else if str.contains(setupClass, "A- EARLY")
+        statsAMinusEarlyTotal += 1
+        statsAMinusEarlyWin += closedIsWin ? 1 : 0
+        statsAMinusEarlyLoss += closedIsLoss ? 1 : 0
+        statsAMinusEarlyBE += closedIsBE ? 1 : 0
+    else if str.contains(setupClass, "A- EDGE")
+        statsAMinusEdgeTotal += 1
+        statsAMinusEdgeWin += closedIsWin ? 1 : 0
+        statsAMinusEdgeLoss += closedIsLoss ? 1 : 0
+        statsAMinusEdgeBE += closedIsBE ? 1 : 0
+
+    activeEntry := na
+    activeSL := na
+    activeTP := na
+    activePartial := na
+    activeQtyPercent := na
+    activeRR := na
+    beArmed := false
+    setupClass := ""
+    activeOrderType := "MARKET"
+    activeVEngine := ""
+    displayEntry := na
+    displaySL := na
+    displayTP := na
+    displayPartial := na
+    displayDir := ""
+
+//==================================================
+// ENTRY CANDLE / DISPLAY LEVELS
+//==================================================
+entryLongSignal = strategy.position_size > 0 and strategy.position_size[1] == 0
+entryShortSignal = strategy.position_size < 0 and strategy.position_size[1] == 0
+
+newPlanReady = not na(activeEntry) and not na(activeSL) and not na(activeTP) and setupClass != ""
+newDisplayDir = str.contains(setupClass, "LONG") ? "LONG" : str.contains(setupClass, "SHORT") ? "SHORT" : ""
+
+if newPlanReady and (na(displayEntry) or activeEntry != displayEntry or activeSL != displaySL or activeTP != displayTP or activePartial != displayPartial or newDisplayDir != displayDir)
+    displayEntry := activeEntry
+    displaySL := activeSL
+    displayTP := activeTP
+    displayPartial := activePartial
+    displayDir := newDisplayDir
+
+hitLongTP = displayDir == "LONG" and not na(displayTP) and high >= displayTP
+hitLongSL = displayDir == "LONG" and not na(displaySL) and low <= displaySL
+hitShortTP = displayDir == "SHORT" and not na(displayTP) and low <= displayTP
+hitShortSL = displayDir == "SHORT" and not na(displaySL) and high >= displaySL
+
+if hitLongTP or hitLongSL or hitShortTP or hitShortSL
+    displayEntry := na
+    displaySL := na
+    displayTP := na
+    displayPartial := na
+    displayDir := ""
+
+confidenceCandleActive = (aLong or aShort or aMinusLong or aMinusShort or stackedAMinusLong or stackedAMinusShort or stackedAMinus2Long or stackedAMinus2Short) and currentConfidence >= confidenceCandleMin
+confidenceCandleColor = isAPlusLong or isAPlusShort ? color.lime : stackedAMinusLong ? stackedAMinusLongColor : stackedAMinusShort ? stackedAMinusShortColor : stackedAMinus2Long ? stackedAMinus2LongColor : stackedAMinus2Short ? stackedAMinus2ShortColor : aLong or aShort ? color.yellow : aMinusLong or aMinusShort ? color.orange : color.yellow
+entryColor = entryLongSignal ? entryCandleColorLong : entryShortSignal ? entryCandleColorShort : na
+finalCandleColor = showEntryCandle and not na(entryColor) ? entryColor : showConfidenceCandle and confidenceCandleActive ? (useSetupClassCandleColors ? confidenceCandleColor : color.yellow) : na
+barcolor(finalCandleColor)
+
+plotshape(showEntryCandle and entryLongSignal, title="ENTRY LONG", location=location.belowbar, color=entryCandleColorLong, style=shape.labelup, text="ENTRY", textcolor=color.white)
+plotshape(showEntryCandle and entryShortSignal, title="ENTRY SHORT", location=location.abovebar, color=entryCandleColorShort, style=shape.labeldown, text="ENTRY", textcolor=color.white)
+
+//==================================================
+// VISUALS
+//==================================================
+plotshape(isAPlusLong and aLong, title="A+ Long", location=location.belowbar, color=color.lime, style=shape.labelup, text="A+", textcolor=color.white)
+plotshape(isAPlusShort and aShort, title="A+ Short", location=location.abovebar, color=color.maroon, style=shape.labeldown, text="A+", textcolor=color.white)
+plotshape(aLong and not isAPlusLong, title="A Long", location=location.belowbar, color=color.green, style=shape.labelup, text="A", textcolor=color.white)
+plotshape(aShort and not isAPlusShort, title="A Short", location=location.abovebar, color=color.red, style=shape.labeldown, text="A", textcolor=color.white)
+
+aMinusEarlyLong = aMinusLong and useEarlyAMinus
+aMinusEdgeLong = aMinusLong and not useEarlyAMinus
+aMinusEarlyShort = aMinusShort and useEarlyAMinus
+aMinusEdgeShort = aMinusShort and not useEarlyAMinus
+
+plotshape(showStackedAMinus2Labels and stackedAMinus2Long, title="STACKED A- x2 LONG", location=location.belowbar, color=stackedAMinus2LongColor, style=shape.labelup, size=size.small, text="A-x2", textcolor=color.white)
+plotshape(showStackedAMinus2Labels and stackedAMinus2Short, title="STACKED A- x2 SHORT", location=location.abovebar, color=stackedAMinus2ShortColor, style=shape.labeldown, size=size.small, text="A-x2", textcolor=color.white)
+plotshape(showStackedAMinusLabels and stackedAMinusLong, title="STACKED A- LONG", location=location.belowbar, color=stackedAMinusLongColor, style=shape.labelup, size=size.small, text="A-x3", textcolor=color.white)
+plotshape(showStackedAMinusLabels and stackedAMinusShort, title="STACKED A- SHORT", location=location.abovebar, color=stackedAMinusShortColor, style=shape.labeldown, size=size.small, text="A-x3", textcolor=color.white)
+plotshape(showDoubleStackLabels and doubleAX2Long, title="DOUBLE A-x2 LONG", location=location.belowbar, color=doubleAX2LongColor, style=shape.labelup, size=size.small, text="A-x2x2", textcolor=color.white)
+plotshape(showDoubleStackLabels and doubleAX2Short, title="DOUBLE A-x2 SHORT", location=location.abovebar, color=doubleAX2ShortColor, style=shape.labeldown, size=size.small, text="A-x2x2", textcolor=color.white)
+plotshape(showDoubleStackLabels and doubleAX3Long, title="DOUBLE A-x3 LONG", location=location.belowbar, color=doubleAX3LongColor, style=shape.labelup, size=size.small, text="A-x3x3", textcolor=color.white)
+plotshape(showDoubleStackLabels and doubleAX3Short, title="DOUBLE A-x3 SHORT", location=location.abovebar, color=doubleAX3ShortColor, style=shape.labeldown, size=size.small, text="A-x3x3", textcolor=color.white)
+plotshape(aMinusEarlyLong, title="A- Early Long", location=location.belowbar, color=color.new(color.green, 35), style=shape.circle, size=size.small, text="A-")
+plotshape(aMinusEdgeLong, title="A- Edge Long", location=location.belowbar, color=color.new(color.green, 0), style=shape.diamond, size=size.small, text="A≈")
+plotshape(aMinusEarlyShort, title="A- Early Short", location=location.abovebar, color=color.new(color.red, 35), style=shape.circle, size=size.small, text="A-")
+plotshape(aMinusEdgeShort, title="A- Edge Short", location=location.abovebar, color=color.new(color.red, 0), style=shape.diamond, size=size.small, text="A≈")
+
+plotshape(useHighWickModule and upperHighWick, title="Upper High Wick", location=location.abovebar, color=highWickUpperColor, style=shape.triangledown, size=size.tiny, text="HW↑")
+plotshape(useHighWickModule and lowerHighWick, title="Lower High Wick", location=location.belowbar, color=highWickLowerColor, style=shape.triangleup, size=size.tiny, text="HW↓")
+// removed low-priority weakness / break markers to stay within TradingView plot limit
+plotshape(showAsiaSweepLabels and asiaHighSwept, title="Asia High Swept", location=location.abovebar, color=color.fuchsia, style=shape.flag, size=size.tiny, text="ASIA H")
+plotshape(showAsiaSweepLabels and asiaLowSwept, title="Asia Low Swept", location=location.belowbar, color=color.aqua, style=shape.flag, size=size.tiny, text="ASIA L")
+plotshape(showAsiaSweepLabels and sessionLongEvent, title="Session Sweep Long", location=location.belowbar, color=color.new(color.green, 0), style=shape.labelup, size=size.tiny, text="DAY L", textcolor=color.white)
+plotshape(showAsiaSweepLabels and sessionShortEvent, title="Session Sweep Short", location=location.abovebar, color=color.new(color.red, 0), style=shape.labeldown, size=size.tiny, text="DAY S", textcolor=color.white)
+
+levelEntryPlot = showLevels and (strategy.position_size != 0 or pendingOrder or newPlanReady) ? displayEntry : na
+levelSLPlot = showLevels and (strategy.position_size != 0 or pendingOrder or newPlanReady) ? displaySL : na
+levelTPPlot = showLevels and (strategy.position_size != 0 or pendingOrder or newPlanReady) ? displayTP : na
+levelPartialPlot = showLevels and (strategy.position_size != 0 or pendingOrder or newPlanReady) ? displayPartial : na
+
+plot(levelEntryPlot, title="Entry", color=color.blue, linewidth=2, style=plot.style_linebr)
+plot(levelSLPlot, title="SL", color=color.red, linewidth=2, style=plot.style_linebr)
+plot(levelTPPlot, title="TP", color=color.green, linewidth=2, style=plot.style_linebr)
+plot(levelPartialPlot, title="Partial", color=color.new(color.yellow, 45), linewidth=1, style=plot.style_linebr)
+
+//==================================================
+// DASHBOARD
+//==================================================
+lightTxt = color.white
+darkTxt = color.black
+neutralBgDash = color.new(color.gray, 85)
+bullBgDash = color.new(color.lime, 70)
+bearBgDash = color.new(color.red, 70)
+strongBullBgDash = color.new(color.green, 40)
+strongBearBgDash = color.new(color.maroon, 40)
+
+biasDash = discount ? "DISCOUNT" : premium ? "PREMIUM" : "MID"
+actionTextDash =
+     strategy.position_size != 0 and setupClass != "" ? setupClass :
+     doubleAX3Long ? "A-x3x3 LONG" :
+     doubleAX3Short ? "A-x3x3 SHORT" :
+     doubleAX2Long ? "A-x2x2 LONG" :
+     doubleAX2Short ? "A-x2x2 SHORT" :
+     smartWickAX3Long and useSmartWickEntry ? "SW+A-x3 LONG" :
+     smartWickAX3Short and useSmartWickEntry ? "SW+A-x3 SHORT" :
+     smartWickAX2Long and useSmartWickEntry ? "SW+A-x2 LONG" :
+     smartWickAX2Short and useSmartWickEntry ? "SW+A-x2 SHORT" :
+     smartWickLong and useSmartWickEntry ? "A SW LONG" :
+     smartWickShort and useSmartWickEntry ? "A SW SHORT" :
+     stackedAMinusLong ? "A-x3 LONG" :
+     stackedAMinusShort ? "A-x3 SHORT" :
+     stackedAMinus2Long ? "A-x2 LONG" :
+     stackedAMinus2Short ? "A-x2 SHORT" :
+     isAPlusLong and aLong ? "A+ LONG" :
+     isAPlusShort and aShort ? "A+ SHORT" :
+     aLong ? "A LONG" :
+     aShort ? "A SHORT" :
+     aMinusLong ? (useEarlyAMinus ? "A- EARLY LONG" : "A- EDGE LONG") :
+     aMinusShort ? (useEarlyAMinus ? "A- EARLY SHORT" : "A- EDGE SHORT") :
+     "WAIT"
+scoreClassDash =
+     doubleAX3Long ? "A-x3x3 LONG" :
+     doubleAX3Short ? "A-x3x3 SHORT" :
+     doubleAX2Long ? "A-x2x2 LONG" :
+     doubleAX2Short ? "A-x2x2 SHORT" :
+     smartWickAX3Long and useSmartWickEntry ? "SW+A-x3 LONG" :
+     smartWickAX3Short and useSmartWickEntry ? "SW+A-x3 SHORT" :
+     smartWickAX2Long and useSmartWickEntry ? "SW+A-x2 LONG" :
+     smartWickAX2Short and useSmartWickEntry ? "SW+A-x2 SHORT" :
+     smartWickLong and useSmartWickEntry ? "A SW LONG" :
+     smartWickShort and useSmartWickEntry ? "A SW SHORT" :
+     stackedAMinusLong ? "A-x3 LONG" :
+     stackedAMinusShort ? "A-x3 SHORT" :
+     stackedAMinus2Long ? "A-x2 LONG" :
+     stackedAMinus2Short ? "A-x2 SHORT" :
+     totalScoreLong > totalScoreShort ? (totalScoreLong >= 13 ? "A+ LONG" : totalScoreLong >= 9 ? "A LONG" : totalScoreLong >= 6 ? "A- LONG" : "SKIP") :
+     totalScoreShort > totalScoreLong ? (totalScoreShort >= 13 ? "A+ SHORT" : totalScoreShort >= 9 ? "A SHORT" : totalScoreShort >= 6 ? "A- SHORT" : "SKIP") :
+     "NEUTRAL"
+scoreTextDash = str.tostring(totalScoreLong, "#") + " / " + str.tostring(totalScoreShort, "#") + " | " + scoreClassDash
+
+learningModeDash = not enableSelfLearning ? "OFF" : "ON"
+learningTextDash = "A+ " + str.tostring(learnedAPlusProb, "#.0") + "% | A " + str.tostring(learnedAProb, "#.0") + "% | A-E " + str.tostring(learnedAMinusEarlyProb, "#.0") + "% | A-G " + str.tostring(learnedAMinusEdgeProb, "#.0") + "% | A-x2 " + str.tostring(learnedStackedAMinus2Prob, "#.0") + "% | A-x3 " + str.tostring(learnedStackedAMinusProb, "#.0") + "%"
+
+statsTextDash = "A+ " + str.tostring(statsAPlusWin) + "/" + str.tostring(statsAPlusTotal) + " | A " + str.tostring(statsAWin) + "/" + str.tostring(statsATotal) + " | SW " + str.tostring(statsSmartWickWin) + "/" + str.tostring(statsSmartWickTotal) + " | SWx2 " + str.tostring(statsSWAX2Win) + "/" + str.tostring(statsSWAX2Total) + " | SWx3 " + str.tostring(statsSWAX3Win) + "/" + str.tostring(statsSWAX3Total) + " | A-E " + str.tostring(statsAMinusEarlyWin) + "/" + str.tostring(statsAMinusEarlyTotal) + " | A-G " + str.tostring(statsAMinusEdgeWin) + "/" + str.tostring(statsAMinusEdgeTotal) + " | A-x2 " + str.tostring(statsStackedAMinus2Win) + "/" + str.tostring(statsStackedAMinus2Total) + " | A-x3 " + str.tostring(statsStackedAMinusWin) + "/" + str.tostring(statsStackedAMinusTotal)
+
+aPlusWinRate = statsAPlusTotal > 0 ? (statsAPlusWin / statsAPlusTotal) * 100.0 : na
+aWinRate = statsATotal > 0 ? (statsAWin / statsATotal) * 100.0 : na
+smartWickWinRate = statsSmartWickTotal > 0 ? (statsSmartWickWin / statsSmartWickTotal) * 100.0 : na
+swAX2WinRate = statsSWAX2Total > 0 ? (statsSWAX2Win / statsSWAX2Total) * 100.0 : na
+swAX3WinRate = statsSWAX3Total > 0 ? (statsSWAX3Win / statsSWAX3Total) * 100.0 : na
+signalSWWinRate = signalSWTotal > 0 ? (signalSWWin / signalSWTotal) * 100.0 : na
+signalSWX2WinRate = signalSWX2Total > 0 ? (signalSWX2Win / signalSWX2Total) * 100.0 : na
+signalSWX3WinRate = signalSWX3Total > 0 ? (signalSWX3Win / signalSWX3Total) * 100.0 : na
+aMinusEarlyWinRate = statsAMinusEarlyTotal > 0 ? (statsAMinusEarlyWin / statsAMinusEarlyTotal) * 100.0 : na
+aMinusEdgeWinRate = statsAMinusEdgeTotal > 0 ? (statsAMinusEdgeWin / statsAMinusEdgeTotal) * 100.0 : na
+stackedAMinus2WinRate = statsStackedAMinus2Total > 0 ? (statsStackedAMinus2Win / statsStackedAMinus2Total) * 100.0 : na
+stackedAMinusWinRate = statsStackedAMinusTotal > 0 ? (statsStackedAMinusWin / statsStackedAMinusTotal) * 100.0 : na
+doubleAX2WinRate = statsDoubleAX2Total > 0 ? (statsDoubleAX2Win / statsDoubleAX2Total) * 100.0 : na
+doubleAX3WinRate = statsDoubleAX3Total > 0 ? (statsDoubleAX3Win / statsDoubleAX3Total) * 100.0 : na
+topAX2Rate = topAX2Total > 0 ? (topAX2Win / topAX2Total) * 100.0 : na
+topAX3Rate = topAX3Total > 0 ? (topAX3Win / topAX3Total) * 100.0 : na
+aMinusEarlyRate = statsAMinusEarlyTotal > 0 ? (statsAMinusEarlyWin / statsAMinusEarlyTotal) * 100.0 : na
+aMinusEdgeRate = statsAMinusEdgeTotal > 0 ? (statsAMinusEdgeWin / statsAMinusEdgeTotal) * 100.0 : na
+topSetupsTextDash = "A+ " + (na(aPlusWinRate) ? "-" : str.tostring(aPlusWinRate, "#.0") + "%") + " | A " + (na(aWinRate) ? "-" : str.tostring(aWinRate, "#.0") + "%") + " | SW " + (na(smartWickWinRate) ? "-" : str.tostring(smartWickWinRate, "#.0") + "%") + " | SWx2 " + (na(swAX2WinRate) ? "-" : str.tostring(swAX2WinRate, "#.0") + "%") + " | SWx3 " + (na(swAX3WinRate) ? "-" : str.tostring(swAX3WinRate, "#.0") + "%") + " | A-E " + (na(aMinusEarlyRate) ? "-" : str.tostring(aMinusEarlyRate, "#.0") + "%") + " | A-G " + (na(aMinusEdgeRate) ? "-" : str.tostring(aMinusEdgeRate, "#.0") + "%") + " | A-x2 " + (na(topAX2Rate) ? "-" : str.tostring(topAX2Rate, "#.0") + "%") + " | A-x3 " + (na(topAX3Rate) ? "-" : str.tostring(topAX3Rate, "#.0") + "%")
+
+topSetupsLine1 =
+     "A+ " + (na(aPlusWinRate) ? "-" : str.tostring(aPlusWinRate, "#.0") + "%") +
+     " | A " + (na(aWinRate) ? "-" : str.tostring(aWinRate, "#.0") + "%") +
+     " | SW " + (na(smartWickWinRate) ? "-" : str.tostring(smartWickWinRate, "#.0") + "%")
+
+topSetupsLine2 =
+     "SWx2 " + (na(swAX2WinRate) ? "-" : str.tostring(swAX2WinRate, "#.0") + "%") +
+     " | SWx3 " + (na(swAX3WinRate) ? "-" : str.tostring(swAX3WinRate, "#.0") + "%") +
+     " | A-x2 " + (na(topAX2Rate) ? "-" : str.tostring(topAX2Rate, "#.0") + "%") +
+     " | A-x3 " + (na(topAX3Rate) ? "-" : str.tostring(topAX3Rate, "#.0") + "%")
+
+getRateColor(_r) => na(_r) ? neutralBgDash : _r >= 70 ? bullBgDash : _r >= 60 ? color.new(color.yellow, 55) : bearBgDash
+
+topLine1Best = math.max(nz(aPlusWinRate, 0), math.max(nz(aWinRate, 0), nz(smartWickWinRate, 0)))
+topLine2Best = math.max(math.max(nz(swAX2WinRate, 0), nz(swAX3WinRate, 0)), math.max(nz(topAX2Rate, 0), nz(topAX3Rate, 0)))
+topLine1Color = getRateColor(topLine1Best)
+topLine2Color = getRateColor(topLine2Best)
+statsRateTextDash = "A+ " + (na(aPlusWinRate) ? "-" : str.tostring(aPlusWinRate, "#.0") + "%") + " | A " + (na(aWinRate) ? "-" : str.tostring(aWinRate, "#.0") + "%") + " | SW " + (na(smartWickWinRate) ? "-" : str.tostring(smartWickWinRate, "#.0") + "%") + " | SWx2 " + (na(swAX2WinRate) ? "-" : str.tostring(swAX2WinRate, "#.0") + "%") + " | SWx3 " + (na(swAX3WinRate) ? "-" : str.tostring(swAX3WinRate, "#.0") + "%") + " | A-E " + (na(aMinusEarlyWinRate) ? "-" : str.tostring(aMinusEarlyWinRate, "#.0") + "%") + " | A-G " + (na(aMinusEdgeWinRate) ? "-" : str.tostring(aMinusEdgeWinRate, "#.0") + "%") + " | A-x2 " + (na(stackedAMinus2WinRate) ? "-" : str.tostring(stackedAMinus2WinRate, "#.0") + "%") + " | A-x3 " + (na(stackedAMinusWinRate) ? "-" : str.tostring(stackedAMinusWinRate, "#.0") + "%")
+
+statsLossTextDash = "A+ L" + str.tostring(statsAPlusLoss) + " B" + str.tostring(statsAPlusBE) + " | A L" + str.tostring(statsALoss) + " B" + str.tostring(statsABE) + " | SW L" + str.tostring(statsSmartWickLoss) + " B" + str.tostring(statsSmartWickBE) + " | SWx2 L" + str.tostring(statsSWAX2Loss) + " B" + str.tostring(statsSWAX2BE) + " | SWx3 L" + str.tostring(statsSWAX3Loss) + " B" + str.tostring(statsSWAX3BE) + " | A-E L" + str.tostring(statsAMinusEarlyLoss) + " B" + str.tostring(statsAMinusEarlyBE) + " | A-G L" + str.tostring(statsAMinusEdgeLoss) + " B" + str.tostring(statsAMinusEdgeBE) + " | A-x2 L" + str.tostring(statsStackedAMinus2Loss) + " B" + str.tostring(statsStackedAMinus2BE) + " | A-x3 L" + str.tostring(statsStackedAMinusLoss) + " B" + str.tostring(statsStackedAMinusBE)
+
+revExitWinRate = revExitTotal > 0 ? (revExitWin / revExitTotal) * 100.0 : na
+revExitStatsTextDash = "REV " + str.tostring(revExitTotal) + " | L " + str.tostring(revExitLongTotal) + " | S " + str.tostring(revExitShortTotal)
+revExitResultTextDash = "W " + str.tostring(revExitWin) + " | L " + str.tostring(revExitLoss) + " | BE " + str.tostring(revExitBE)
+revExitRateTextDash = "REV WR " + (na(revExitWinRate) ? "-" : str.tostring(revExitWinRate, "#.0") + "%")
+revExitPnlTextDash = "REV PnL " + str.tostring(revExitNetProfit, "#.##")
+
+doubleStackStatsTextDash =
+     "A-x2x2 " + str.tostring(statsDoubleAX2Win) + "/" + str.tostring(statsDoubleAX2Total) + " | " +
+     (na(doubleAX2WinRate) ? "-" : str.tostring(doubleAX2WinRate, "#.0") + "%") +
+     " || A-x3x3 " + str.tostring(statsDoubleAX3Win) + "/" + str.tostring(statsDoubleAX3Total) + " | " +
+     (na(doubleAX3WinRate) ? "-" : str.tostring(doubleAX3WinRate, "#.0") + "%")
+
+doubleStackLossTextDash =
+     "A-x2x2 L" + str.tostring(statsDoubleAX2Loss) + " B" + str.tostring(statsDoubleAX2BE) +
+     " || A-x3x3 L" + str.tostring(statsDoubleAX3Loss) + " B" + str.tostring(statsDoubleAX3BE)
+
+confidenceBars = math.round(currentConfidence / 10.0)
+confidenceBarDash = str.repeat("█", int(confidenceBars)) + str.repeat("░", int(10 - confidenceBars))
+confidenceClassDash = currentConfidence >= 80 ? "A+" : currentConfidence >= 60 ? "A" : currentConfidence >= 40 ? "A-" : "LOW"
+
+//====================
+// AUTO ENGINE DASH
+//====================
+vEngineDash =
+     entryBehavior == "V1" ? "V1 MANUAL" :
+     entryBehavior == "V2" ? "V2 MANUAL" :
+     currentVEngine + " AUTO"
+
+aMinusEngineDash =
+     aMinusMode == "EARLY" ? "EARLY MANUAL" :
+     aMinusMode == "EDGE" ? "EDGE MANUAL" :
+     useEarlyAMinus ? "EARLY AUTO" : "EDGE AUTO"
+
+autoModulesDash =
+     (useAdaptiveContext ? "ADAPT" : "MANUAL") +
+     (useHighWickModule ? " | WICK" : "") +
+     (useMoveBreakModule ? " | BREAK" : "") +
+     (useDayTypeContext ? " | DAY" : "") +
+     (enableSessionMatrix ? " | SESSION" : "") +
+     (enableATRSessionAuto ? " | ATRAUTO" : "") +
+     (useAsiaSweepBoost ? " | SWEEP" : "") +
+     (enableSWx3V1Mode ? " | SWx3→V1" : "") +
+     (useDoubleAX3V1Priority ? " | A-x3x3→V1" : "") +
+     (useDoubleAX2ProbBoost ? " | A-x2x2+P" : "")
+
+v1WinRate = statsV1Total > 0 ? (statsV1Win / statsV1Total) * 100.0 : na
+v2WinRate = statsV2Total > 0 ? (statsV2Win / statsV2Total) * 100.0 : na
+vStatsDash = "V1 " + str.tostring(statsV1Win) + "/" + str.tostring(statsV1Total) + " | " + (na(v1WinRate) ? "-" : str.tostring(v1WinRate, "#.0") + "%") + " || V2 " + str.tostring(statsV2Win) + "/" + str.tostring(statsV2Total) + " | " + (na(v2WinRate) ? "-" : str.tostring(v2WinRate, "#.0") + "%")
+
+entryGuideLong =
+     doubleAX3Long ? "AGGRESSIVE" :
+     doubleAX2Long ? "CONFIRM+" :
+     smartWickAX3Long ? "AGGRESSIVE" :
+     smartWickAX2Long ? "CONFIRM" :
+     smartWickLong and structureLong ? "CONFIRM" :
+     smartWickLong ? "RETEST" :
+     "WAIT"
+entryGuideShort =
+     doubleAX3Short ? "AGGRESSIVE" :
+     doubleAX2Short ? "CONFIRM+" :
+     smartWickAX3Short ? "AGGRESSIVE" :
+     smartWickAX2Short ? "CONFIRM" :
+     smartWickShort and structureShort ? "CONFIRM" :
+     smartWickShort ? "RETEST" :
+     "WAIT"
+entryGuideDash = str.contains(actionTextDash, "LONG") ? entryGuideLong : str.contains(actionTextDash, "SHORT") ? entryGuideShort : "WAIT"
+
+rrTextDash = na(activeRR) ? "-" : str.tostring(activeRR, "#.##")
+sizeTextDash = na(activeQtyPercent) ? "-" : str.tostring(activeQtyPercent, "#.##") + "%"
+sizeBETextDash = "Size " + sizeTextDash + " | BE " + (useBreakEven ? "ON" : "OFF")
+adaptivePhaseText = useAdaptiveContext ? adaptiveMode : "OFF"
+clockDashText = "🕒 " + clockNowText + " | " + sessionStatusText
+atrDashText = atrMatrixMode + " | ATRx " + str.tostring(atrRatio, "#.##")
+heatDirectionDash = longProb >= shortProb ? "LONG" : shortProb > longProb ? "SHORT" : "NEUTRAL"
+heatColorCurrent = getHeatColor(currentConfidence, heatDirectionDash)
+contextBgDash = discount ? bullBgDash : premium ? bearBgDash : neutralBgDash
+dayTypeBgDash = str.contains(dayTypeShortText, "LONG") ? bullBgDash : str.contains(dayTypeShortText, "SHORT") ? bearBgDash : neutralBgDash
+
+decisionDash =
+     str.contains(actionTextDash, "A") or str.contains(actionTextDash, "SW+") ?
+     (str.contains(actionTextDash, "A-x3x3") ? "TRADE MAX" :
+      str.contains(actionTextDash, "A-x2x2") ? "TRADE CONT" :
+      str.contains(actionTextDash, "A-x3") or str.contains(actionTextDash, "SW+A-x3") ? "TRADE STRONG" :
+      str.contains(actionTextDash, "A-x2") or str.contains(actionTextDash, "SW+A-x2") ? "TRADE EARLY" :
+      str.contains(actionTextDash, "A SW") ? "TRADE SW" :
+      "TRADE") :
+     "WAIT"
+biasProbDash =
+     longProb >= shortProb ?
+     (doubleAX3Long ? "LONG MAX " + str.tostring(longProb, "#.##") + "%" : doubleAX2Long ? "LONG CONT " + str.tostring(longProb, "#.##") + "%" : "LONG " + str.tostring(longProb, "#.##") + "%") :
+     (doubleAX3Short ? "SHORT MAX " + str.tostring(shortProb, "#.##") + "%" : doubleAX2Short ? "SHORT CONT " + str.tostring(shortProb, "#.##") + "%" : "SHORT " + str.tostring(shortProb, "#.##") + "%")
+
+var table dash = table.new(position.top_right, 2, 28)
+
+if barstate.islast
+    table.clear(dash, 0, 0, 1, 27)
+    if dashMode != "OFF"
+        if dashboardVariant == "SCORE"
+            table.cell(dash, 0, 0, "Session", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 0, clockDashText, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 1, "Bias", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 1, biasDash, text_color=discount ? darkTxt : lightTxt, bgcolor=useColoredDashboard ? contextBgDash : neutralBgDash)
+
+            table.cell(dash, 0, 2, "Day Type", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 2, dayTypeShortText, text_color=str.contains(dayTypeShortText, "SHORT") ? lightTxt : darkTxt, bgcolor=useColoredDashboard ? dayTypeBgDash : neutralBgDash)
+
+            table.cell(dash, 0, 3, "Action", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 3, actionTextDash, text_color=color.white, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+
+            table.cell(dash, 0, 4, "Decision", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 4, decisionDash + " | " + biasProbDash, text_color=longProb >= shortProb ? darkTxt : lightTxt, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+
+            table.cell(dash, 0, 5, "Confidence", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 5, confidenceClassDash + " " + str.tostring(currentConfidence, "#.0") + "% | " + confidenceBarDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 6, "Score", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 6, scoreTextDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 7, "Entry", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 7, na(activeEntry) ? "-" : str.tostring(activeEntry, format.mintick), text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 8, "Stop", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 8, na(activeSL) ? "-" : str.tostring(activeSL, format.mintick), text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 9, "TP", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 9, na(activeTP) ? "-" : str.tostring(activeTP, format.mintick), text_color=darkTxt, bgcolor=neutralBgDash)
+
+        else if dashboardVariant == "PRO"
+            row = 0
+
+            table.cell(dash, 0, row, "Session", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, clockDashText, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Context", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, biasDash, text_color=discount ? darkTxt : lightTxt, bgcolor=useColoredDashboard ? contextBgDash : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Day Type", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, dayTypeShortText, text_color=str.contains(dayTypeShortText, "SHORT") ? lightTxt : darkTxt, bgcolor=useColoredDashboard ? dayTypeBgDash : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Liquidity", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, liquidityText, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Structure", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, structureText, text_color=color.white, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Action", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, actionTextDash, text_color=color.white, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Decision", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, decisionDash + " | " + biasProbDash, text_color=longProb >= shortProb ? darkTxt : lightTxt, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Confidence", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, confidenceClassDash + " " + str.tostring(currentConfidence, "#.0") + "% | " + confidenceBarDash, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Score", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, scoreTextDash, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "A- Type", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, stackedAMinusLong ? "A-x3 LONG" : stackedAMinusShort ? "A-x3 SHORT" : stackedAMinus2Long ? "A-x2 LONG" : stackedAMinus2Short ? "A-x2 SHORT" : aMinusLong ? (useEarlyAMinus ? "A- EARLY LONG" : "A- EDGE LONG") : aMinusShort ? (useEarlyAMinus ? "A- EARLY SHORT" : "A- EDGE SHORT") : "NONE", text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Stack Pattern", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, stackPatternDash, text_color=darkTxt, bgcolor=doubleAX3Long ? color.new(doubleAX3LongColor, 65) : doubleAX3Short ? color.new(doubleAX3ShortColor, 65) : doubleAX2Long ? color.new(doubleAX2LongColor, 65) : doubleAX2Short ? color.new(doubleAX2ShortColor, 65) : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Entry", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, na(activeEntry) ? "-" : str.tostring(activeEntry, format.mintick), text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Stop", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, na(activeSL) ? "-" : str.tostring(activeSL, format.mintick), text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "TP", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, na(activeTP) ? "-" : str.tostring(activeTP, format.mintick), text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Entry Mode", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, entryGuideDash, text_color=darkTxt, bgcolor=entryGuideDash == "AGGRESSIVE" ? bullBgDash : entryGuideDash == "CONFIRM" ? color.new(color.yellow, 55) : entryGuideDash == "RETEST" ? color.new(color.orange, 55) : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "V Engine", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, vEngineDash, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "A- Engine", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, aMinusEngineDash, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Auto Active", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, autoModulesDash, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "Session Edge", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, sessionEdgeDash, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "ATR Mode", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, atrDashText, text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "TOP 1", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, topSetupsLine1, text_color=darkTxt, bgcolor=topLine1Color)
+            row += 1
+
+            table.cell(dash, 0, row, "TOP 2", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, topSetupsLine2, text_color=darkTxt, bgcolor=topLine2Color)
+            row += 1
+
+            table.cell(dash, 0, row, "Double Stack", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, showDoubleStackStatsInDashboard ? doubleStackStatsTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "REV", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, showRevStatsInDashboard ? revExitRateTextDash + " | " + revExitPnlTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "V Stats", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, vStatsDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+        else
+            table.cell(dash, 0, 0, "Session", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 0, clockDashText, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 1, "Context", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 1, biasDash, text_color=discount ? darkTxt : lightTxt, bgcolor=useColoredDashboard ? contextBgDash : neutralBgDash)
+
+            table.cell(dash, 0, 2, "Liquidity", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 2, liquidityText, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 3, "Structure", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 3, structureText, text_color=color.white, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+
+            table.cell(dash, 0, 4, "Day Type", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 4, dayTypeShortText, text_color=str.contains(dayTypeShortText, "SHORT") ? lightTxt : darkTxt, bgcolor=useColoredDashboard ? dayTypeBgDash : neutralBgDash)
+
+            table.cell(dash, 0, 5, "Action", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 5, actionTextDash, text_color=color.white, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+
+            table.cell(dash, 0, 6, "Decision", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 6, decisionDash + " | " + biasProbDash, text_color=longProb >= shortProb ? darkTxt : lightTxt, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+
+            table.cell(dash, 0, 7, "Confidence", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 7, confidenceClassDash + " " + str.tostring(currentConfidence, "#.0") + "% | " + confidenceBarDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 8, "A- Type", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 8, stackedAMinusLong ? "A-x3 LONG" : stackedAMinusShort ? "A-x3 SHORT" : stackedAMinus2Long ? "A-x2 LONG" : stackedAMinus2Short ? "A-x2 SHORT" : aMinusLong ? (useEarlyAMinus ? "A- EARLY LONG" : "A- EDGE LONG") : aMinusShort ? (useEarlyAMinus ? "A- EARLY SHORT" : "A- EDGE SHORT") : "NONE", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 9, "Stack Pattern", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 9, stackPatternDash, text_color=darkTxt, bgcolor=doubleAX3Long ? color.new(doubleAX3LongColor, 65) : doubleAX3Short ? color.new(doubleAX3ShortColor, 65) : doubleAX2Long ? color.new(doubleAX2LongColor, 65) : doubleAX2Short ? color.new(doubleAX2ShortColor, 65) : neutralBgDash)
+
+            table.cell(dash, 0, 10, "Mode", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 9, entryBehavior + " | " + adaptivePhaseText, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 11, "Session Edge", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 11, sessionEdgeDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 12, "ATR Mode", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 12, atrDashText, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 13, "Score", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 13, scoreTextDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 14, "High Wick", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 14, highWickTextDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 15, "Break", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 15, strongMoveBreakText, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 16, "Stats", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 16, showStatsInDashboard ? statsTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 17, "WinRate", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 17, showStatsInDashboard ? statsRateTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 18, "Loss/BE", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 18, showStatsInDashboard ? statsLossTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 19, "Learning", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 19, showLearningInDashboard ? (learningModeDash + " | " + learningTextDash) : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 20, "RR / Size", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 20, "RR " + rrTextDash + " | " + sizeBETextDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 21, "Double Stack", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 21, showDoubleStackStatsInDashboard ? doubleStackStatsTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 22, "REV Stats", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 22, showRevStatsInDashboard ? revExitStatsTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 23, "REV Result", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 23, showRevStatsInDashboard ? revExitResultTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 24, "REV WinRate", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 24, showRevStatsInDashboard ? revExitRateTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 25, "REV PnL", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 25, showRevStatsInDashboard ? revExitPnlTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 26, "SIG SW", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 26, showSignalStatsInDashboard ? (str.tostring(signalSWWin) + "/" + str.tostring(signalSWTotal) + " | " + (na(signalSWWinRate) ? "-" : str.tostring(signalSWWinRate, "#.0") + "%")) : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 27, "SIG SWx2", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 27, showSignalStatsInDashboard ? (str.tostring(signalSWX2Win) + "/" + str.tostring(signalSWX2Total) + " | " + (na(signalSWX2WinRate) ? "-" : str.tostring(signalSWX2WinRate, "#.0") + "%")) : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 25, "SIG SWx3", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 25, showSignalStatsInDashboard ? (str.tostring(signalSWX3Win) + "/" + str.tostring(signalSWX3Total) + " | " + (na(signalSWX3WinRate) ? "-" : str.tostring(signalSWX3WinRate, "#.0") + "%")) : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 26, "TOP 1", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 26, topSetupsLine1, text_color=darkTxt, bgcolor=topLine1Color)
+
+            table.cell(dash, 0, 27, "TOP 2", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 27, topSetupsLine2, text_color=darkTxt, bgcolor=topLine2Color)
+
+//==================================================
+// ALERTS
+//==================================================
+alertcondition(isAPlusLong and aLong, title="A+ Long", message="A+ LONG signal")
+alertcondition(isAPlusShort and aShort, title="A+ Short", message="A+ SHORT signal")
+alertcondition(aLong and not isAPlusLong, title="A Long", message="A LONG signal")
+alertcondition(aShort and not isAPlusShort, title="A Short", message="A SHORT signal")
+alertcondition(aMinusLong, title="A- Long", message="A- LONG signal")
+alertcondition(aMinusShort, title="A- Short", message="A- SHORT signal")
+alertcondition(stackedAMinus2Long, title="A-x2 Long", message="A-x2 LONG signal")
+alertcondition(stackedAMinus2Short, title="A-x2 Short", message="A-x2 SHORT signal")
+alertcondition(stackedAMinusLong, title="A-x3 Long", message="A-x3 LONG signal")
+alertcondition(stackedAMinusShort, title="A-x3 Short", message="A-x3 SHORT signal")
+alertcondition(doubleAX2Long, title="A-x2x2 Long", message="A-x2x2 LONG pattern")
+alertcondition(doubleAX2Short, title="A-x2x2 Short", message="A-x2x2 SHORT pattern")
+alertcondition(doubleAX3Long, title="A-x3x3 Long", message="A-x3x3 LONG pattern")
+alertcondition(doubleAX3Short, title="A-x3x3 Short", message="A-x3x3 SHORT pattern")
+// removed low-priority alerts to stay within TradingView plot limit
+alertcondition(exitLongPro, title="REV EXIT LONG", message="REV EXIT LONG")
+alertcondition(exitShortPro, title="REV EXIT SHORT", message="REV EXIT SHORT")
