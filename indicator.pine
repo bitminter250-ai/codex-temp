@@ -95,6 +95,10 @@ useAdaptiveContext     = input.bool(true, "Enable Adaptive Phase")
 
 useScoreAsFilter       = input.bool(false, "Use Score As Filter")
 scoreFilterMin         = input.int(6, "Score Filter Min", minval=0, maxval=20)
+enableStatsSetupFilter = input.bool(false, "Enable Stats Setup Filter")
+statsSetupFilterMode   = input.string("OFF", "Stats Setup Filter Mode", options=["OFF", "BLOCK", "SOFT"])
+statsSetupMinTrades    = input.int(20, "Stats Setup Min Trades", minval=1, maxval=500)
+statsSetupMinWinrate   = input.float(50.0, "Stats Setup Min Winrate", minval=0.0, maxval=100.0, step=0.5)
 
 useSessionLogicFilter  = input.bool(false, "Use Session Logic Filter")
 useDayTypeFilter       = input.bool(false, "Use Day Type Filter")
@@ -126,6 +130,7 @@ useFVGForAPlus          = input.bool(true, "FVG For A+")
 //==================================================
 entryBehavior = input.string("AUTO", "Entry Behavior Mode", options=["V1", "V2", "AUTO"])
 entryMode = input.string("MARKET", "Entry Mode", options=["MARKET", "RETEST", "AUTO"])
+retestConfirmMode = input.string("BASIC", "Retest Confirm Mode", options=["OFF", "BASIC", "STRONG"])
 retestWindowBars = input.int(6, "Retest Window Bars", minval=1, maxval=30)
 tpMode    = input.string("RR", "TP Mode", options=["RR"])
 
@@ -170,6 +175,7 @@ showWeaknessLabels   = input.bool(false, "Show Strength / Weakness")
 showBreakLabels      = input.bool(true, "Show Medium / Strong Breaks")
 showAsiaSweepLabels  = input.bool(true, "Show Asia Sweep")
 showStatsInDashboard = input.bool(true, "Show Stats In Dashboard")
+enableSetupExplainMode = input.bool(true, "Enable Setup Explain Mode")
 enableSelfLearning = input.bool(true, "Enable Self-Learning Stats")
 showLearningInDashboard = input.bool(true, "Show Learning In Dashboard")
 enableSignalStats = input.bool(false, "Enable Signal Stats")
@@ -1205,6 +1211,46 @@ var int statsDoubleAX3Loss = 0
 var int statsDoubleAX3BE = 0
 
 //==================================================
+// REFERENCE SETUP STATS (V2)
+//==================================================
+var int refStatsAPlusTotal = 0
+var int refStatsAPlusWin = 0
+var int refStatsAPlusLoss = 0
+var int refStatsAPlusBE = 0
+var int refStatsATotal = 0
+var int refStatsAWin = 0
+var int refStatsALoss = 0
+var int refStatsABE = 0
+var int refStatsAMinusEarlyTotal = 0
+var int refStatsAMinusEarlyWin = 0
+var int refStatsAMinusEarlyLoss = 0
+var int refStatsAMinusEarlyBE = 0
+var int refStatsAMinusEdgeTotal = 0
+var int refStatsAMinusEdgeWin = 0
+var int refStatsAMinusEdgeLoss = 0
+var int refStatsAMinusEdgeBE = 0
+var int refStatsStackedAX2Total = 0
+var int refStatsStackedAX2Win = 0
+var int refStatsStackedAX2Loss = 0
+var int refStatsStackedAX2BE = 0
+var int refStatsStackedAX3Total = 0
+var int refStatsStackedAX3Win = 0
+var int refStatsStackedAX3Loss = 0
+var int refStatsStackedAX3BE = 0
+var int refStatsSmartWickTotal = 0
+var int refStatsSmartWickWin = 0
+var int refStatsSmartWickLoss = 0
+var int refStatsSmartWickBE = 0
+var int refStatsDoubleAX2Total = 0
+var int refStatsDoubleAX2Win = 0
+var int refStatsDoubleAX2Loss = 0
+var int refStatsDoubleAX2BE = 0
+var int refStatsDoubleAX3Total = 0
+var int refStatsDoubleAX3Win = 0
+var int refStatsDoubleAX3Loss = 0
+var int refStatsDoubleAX3BE = 0
+
+//==================================================
 // SIGNAL STATS STATE
 //==================================================
 // Multi-signal mode (no blocking)
@@ -1214,6 +1260,18 @@ var string activeSignalDir = ""
 var float activeSignalEntry = na
 var float activeSignalSL = na
 var float activeSignalTP = na
+
+//==================================================
+// REFERENCE OUTCOME TRACKING (V2)
+//==================================================
+var bool refActive = false
+var string refClass = ""
+var string refDir = ""
+var float refEntry = na
+var float refSL = na
+var float refTP = na
+var int refStartBar = na
+refMaxBars = 40
 
 //==================================================
 // REV EXIT STATS
@@ -1516,6 +1574,25 @@ aShort := aShort and scoreShortOk and confidenceShortOk and sessionMatrixShortOk
 aMinusLong := aMinusLong and scoreLongOk and confidenceLongOk and sessionMatrixLongOk
 aMinusShort := aMinusShort and scoreShortOk and confidenceShortOk and sessionMatrixShortOk
 
+setupWinRate(_wins, _total) =>
+    _total > 0 ? (_wins / _total) * 100.0 : na
+
+setupStatsAllow(_wins, _total, _conf, _baseConfMin) =>
+    wr = setupWinRate(_wins, _total)
+    enoughTrades = _total >= statsSetupMinTrades
+    weakSetup = enoughTrades and not na(wr) and wr < statsSetupMinWinrate
+    not enableStatsSetupFilter or statsSetupFilterMode == "OFF" ? true :
+     statsSetupFilterMode == "BLOCK" ? not weakSetup :
+     weakSetup ? _conf >= math.min(_baseConfMin + 10.0, 100.0) : true
+
+setupStatsStatus(_wins, _total, _conf, _baseConfMin) =>
+    wr = setupWinRate(_wins, _total)
+    enoughTrades = _total >= statsSetupMinTrades
+    weakSetup = enoughTrades and not na(wr) and wr < statsSetupMinWinrate
+    not enableStatsSetupFilter or statsSetupFilterMode == "OFF" ? "OK" :
+     statsSetupFilterMode == "BLOCK" ? (weakSetup ? "BLK ST" : "OK") :
+     weakSetup ? (_conf >= math.min(_baseConfMin + 10.0, 100.0) ? "SOFT" : "BLK ST") : "OK"
+
 //==================================================
 // SESSION RESET CLOSE (NEW FEATURE)
 //==================================================
@@ -1602,8 +1679,15 @@ var int pendingSignalBar = na
 //==================================================
 // BUILD TRADE PLAN
 //==================================================
-useRetestForLong = entryMode == "RETEST"
-useRetestForShort = entryMode == "RETEST"
+useRetestForLong =
+     entryMode == "RETEST" ? true :
+     entryMode == "MARKET" ? false :
+     not useV1EntryGlobal
+
+useRetestForShort =
+     entryMode == "RETEST" ? true :
+     entryMode == "MARKET" ? false :
+     not useV1EntryGlobal
 
 if pendingOrder and not na(pendingSignalBar) and bar_index - pendingSignalBar > retestWindowBars
     pendingOrder := false
@@ -1617,9 +1701,158 @@ if pendingOrder and not na(pendingSignalBar) and bar_index - pendingSignalBar > 
     pendingRR := na
     pendingSignalBar := na
 
+//==================================================
+// REFERENCE SIGNAL + OUTCOME (independent from stats filter)
+//==================================================
+refLongClass =
+     doubleAX3Long and stackedAMinusLong ? "DOUBLE_A_X3" :
+     doubleAX2Long and stackedAMinus2Long ? "DOUBLE_A_X2" :
+     useSmartWickEntry and smartWickLong and not smartWickShort ? "SMART_WICK" :
+     stackedAMinusLong ? "STACKED_A_X3" :
+     stackedAMinus2Long ? "STACKED_A_X2" :
+     aLong and isAPlusLong ? "A_PLUS" :
+     aLong ? "A" :
+     aMinusLong ? (useEarlyAMinus ? "A_MINUS_EARLY" : "A_MINUS_EDGE") :
+     ""
+
+refShortClass =
+     doubleAX3Short and stackedAMinusShort ? "DOUBLE_A_X3" :
+     doubleAX2Short and stackedAMinus2Short ? "DOUBLE_A_X2" :
+     useSmartWickEntry and smartWickShort and not smartWickLong ? "SMART_WICK" :
+     stackedAMinusShort ? "STACKED_A_X3" :
+     stackedAMinus2Short ? "STACKED_A_X2" :
+     aShort and isAPlusShort ? "A_PLUS" :
+     aShort ? "A" :
+     aMinusShort ? (useEarlyAMinus ? "A_MINUS_EARLY" : "A_MINUS_EDGE") :
+     ""
+
+if not refActive
+    if refLongClass != "" and not na(lastSwingLow)
+        refClass := refLongClass
+        refDir := "LONG"
+        refEntry := close
+        refSL := lastSwingLow
+        refRR = (refClass == "A_MINUS_EARLY" or refClass == "A_MINUS_EDGE" or refClass == "STACKED_A_X2" or refClass == "DOUBLE_A_X2") ? rrAMinus : rrA
+        refTP := refEntry + (refEntry - refSL) * refRR
+        refActive := true
+        refStartBar := bar_index
+        if refClass == "A_PLUS"
+            refStatsAPlusTotal += 1
+        else if refClass == "A"
+            refStatsATotal += 1
+        else if refClass == "A_MINUS_EARLY"
+            refStatsAMinusEarlyTotal += 1
+        else if refClass == "A_MINUS_EDGE"
+            refStatsAMinusEdgeTotal += 1
+        else if refClass == "STACKED_A_X2"
+            refStatsStackedAX2Total += 1
+        else if refClass == "STACKED_A_X3"
+            refStatsStackedAX3Total += 1
+        else if refClass == "SMART_WICK"
+            refStatsSmartWickTotal += 1
+        else if refClass == "DOUBLE_A_X2"
+            refStatsDoubleAX2Total += 1
+        else if refClass == "DOUBLE_A_X3"
+            refStatsDoubleAX3Total += 1
+    else if refShortClass != "" and not na(lastSwingHigh)
+        refClass := refShortClass
+        refDir := "SHORT"
+        refEntry := close
+        refSL := lastSwingHigh
+        refRR = (refClass == "A_MINUS_EARLY" or refClass == "A_MINUS_EDGE" or refClass == "STACKED_A_X2" or refClass == "DOUBLE_A_X2") ? rrAMinus : rrA
+        refTP := refEntry - (refSL - refEntry) * refRR
+        refActive := true
+        refStartBar := bar_index
+        if refClass == "A_PLUS"
+            refStatsAPlusTotal += 1
+        else if refClass == "A"
+            refStatsATotal += 1
+        else if refClass == "A_MINUS_EARLY"
+            refStatsAMinusEarlyTotal += 1
+        else if refClass == "A_MINUS_EDGE"
+            refStatsAMinusEdgeTotal += 1
+        else if refClass == "STACKED_A_X2"
+            refStatsStackedAX2Total += 1
+        else if refClass == "STACKED_A_X3"
+            refStatsStackedAX3Total += 1
+        else if refClass == "SMART_WICK"
+            refStatsSmartWickTotal += 1
+        else if refClass == "DOUBLE_A_X2"
+            refStatsDoubleAX2Total += 1
+        else if refClass == "DOUBLE_A_X3"
+            refStatsDoubleAX3Total += 1
+
+if refActive and not na(refEntry) and not na(refSL) and not na(refTP)
+    refHitTP = refDir == "LONG" ? high >= refTP : low <= refTP
+    refHitSL = refDir == "LONG" ? low <= refSL : high >= refSL
+    refBothHit = refHitTP and refHitSL
+    refExpired = not na(refStartBar) and bar_index - refStartBar >= refMaxBars
+    if refBothHit or (refHitTP and not refHitSL) or (refHitSL and not refHitTP) or refExpired
+        refWin = refHitTP and not refHitSL and not refBothHit
+        refLoss = refHitSL and not refHitTP and not refBothHit
+        refBE = refBothHit or (refExpired and not refWin and not refLoss)
+        if refClass == "A_PLUS"
+            refStatsAPlusWin += refWin ? 1 : 0
+            refStatsAPlusLoss += refLoss ? 1 : 0
+            refStatsAPlusBE += refBE ? 1 : 0
+        else if refClass == "A"
+            refStatsAWin += refWin ? 1 : 0
+            refStatsALoss += refLoss ? 1 : 0
+            refStatsABE += refBE ? 1 : 0
+        else if refClass == "A_MINUS_EARLY"
+            refStatsAMinusEarlyWin += refWin ? 1 : 0
+            refStatsAMinusEarlyLoss += refLoss ? 1 : 0
+            refStatsAMinusEarlyBE += refBE ? 1 : 0
+        else if refClass == "A_MINUS_EDGE"
+            refStatsAMinusEdgeWin += refWin ? 1 : 0
+            refStatsAMinusEdgeLoss += refLoss ? 1 : 0
+            refStatsAMinusEdgeBE += refBE ? 1 : 0
+        else if refClass == "STACKED_A_X2"
+            refStatsStackedAX2Win += refWin ? 1 : 0
+            refStatsStackedAX2Loss += refLoss ? 1 : 0
+            refStatsStackedAX2BE += refBE ? 1 : 0
+        else if refClass == "STACKED_A_X3"
+            refStatsStackedAX3Win += refWin ? 1 : 0
+            refStatsStackedAX3Loss += refLoss ? 1 : 0
+            refStatsStackedAX3BE += refBE ? 1 : 0
+        else if refClass == "SMART_WICK"
+            refStatsSmartWickWin += refWin ? 1 : 0
+            refStatsSmartWickLoss += refLoss ? 1 : 0
+            refStatsSmartWickBE += refBE ? 1 : 0
+        else if refClass == "DOUBLE_A_X2"
+            refStatsDoubleAX2Win += refWin ? 1 : 0
+            refStatsDoubleAX2Loss += refLoss ? 1 : 0
+            refStatsDoubleAX2BE += refBE ? 1 : 0
+        else if refClass == "DOUBLE_A_X3"
+            refStatsDoubleAX3Win += refWin ? 1 : 0
+            refStatsDoubleAX3Loss += refLoss ? 1 : 0
+            refStatsDoubleAX3BE += refBE ? 1 : 0
+        refActive := false
+        refClass := ""
+        refDir := ""
+        refEntry := na
+        refSL := na
+        refTP := na
+        refStartBar := na
+
+allowAPlusByStats = setupStatsAllow(refStatsAPlusWin, refStatsAPlusTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAPlusMin)
+allowAByStats = setupStatsAllow(refStatsAWin, refStatsATotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+allowAMinusEarlyByStats = setupStatsAllow(refStatsAMinusEarlyWin, refStatsAMinusEarlyTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+allowAMinusEdgeByStats = setupStatsAllow(refStatsAMinusEdgeWin, refStatsAMinusEdgeTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+allowStackedX3ByStats = setupStatsAllow(refStatsStackedAX3Win, refStatsStackedAX3Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+allowStackedX2ByStats = setupStatsAllow(refStatsStackedAX2Win, refStatsStackedAX2Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+allowSmartWickByStats = setupStatsAllow(refStatsSmartWickWin, refStatsSmartWickTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+allowDoubleX2ByStats = setupStatsAllow(refStatsDoubleAX2Win, refStatsDoubleAX2Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+allowDoubleX3ByStats = setupStatsAllow(refStatsDoubleAX3Win, refStatsDoubleAX3Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+
+allowALongByStats = isAPlusLong ? allowAPlusByStats : allowAByStats
+allowAShortByStats = isAPlusShort ? allowAPlusByStats : allowAByStats
+allowAMinusLongByStats = useEarlyAMinus ? allowAMinusEarlyByStats : allowAMinusEdgeByStats
+allowAMinusShortByStats = useEarlyAMinus ? allowAMinusEarlyByStats : allowAMinusEdgeByStats
+
 if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
-    smartWickLongEntry = useSmartWickEntry and smartWickLong and not smartWickShort and sessionMatrixLongOk
-    smartWickShortEntry = useSmartWickEntry and smartWickShort and not smartWickLong and sessionMatrixShortOk
+    smartWickLongEntry = useSmartWickEntry and smartWickLong and not smartWickShort and sessionMatrixLongOk and allowSmartWickByStats
+    smartWickShortEntry = useSmartWickEntry and smartWickShort and not smartWickLong and sessionMatrixShortOk and allowSmartWickByStats
     useV1Entry = useV1EntryGlobal
 
     if smartWickLongEntry and (useV1Entry ? true : not na(lastSwingLow))
@@ -1660,7 +1893,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
         if oneSetupPerDay
             dayLocked := true
 
-    else if aLong and (useV1Entry ? true : not na(lastSwingLow))
+    else if aLong and allowALongByStats and (useV1Entry ? true : not na(lastSwingLow))
         tmpEntry = close
         tmpSL = lastSwingLow
         tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrA
@@ -1693,7 +1926,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
             if oneSetupPerDay
                 dayLocked := true
 
-    else if aShort and (useV1Entry ? true : not na(lastSwingHigh))
+    else if aShort and allowAShortByStats and (useV1Entry ? true : not na(lastSwingHigh))
         tmpEntry = close
         tmpSL = lastSwingHigh
         tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrA
@@ -1726,7 +1959,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
             if oneSetupPerDay
                 dayLocked := true
 
-    else if stackedAMinusLong and sessionMatrixLongOk and (useV1Entry ? true : not na(lastSwingLow))
+    else if stackedAMinusLong and (doubleAX3Long ? allowDoubleX3ByStats : allowStackedX3ByStats) and sessionMatrixLongOk and (useV1Entry ? true : not na(lastSwingLow))
         tmpEntry = close
         tmpSL = lastSwingLow
         tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrA
@@ -1744,7 +1977,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
         if oneSetupPerDay
             dayLocked := true
 
-    else if stackedAMinusShort and sessionMatrixShortOk and (useV1Entry ? true : not na(lastSwingHigh))
+    else if stackedAMinusShort and (doubleAX3Short ? allowDoubleX3ByStats : allowStackedX3ByStats) and sessionMatrixShortOk and (useV1Entry ? true : not na(lastSwingHigh))
         tmpEntry = close
         tmpSL = lastSwingHigh
         tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrA
@@ -1762,7 +1995,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
         if oneSetupPerDay
             dayLocked := true
 
-    else if stackedAMinus2Long and sessionMatrixLongOk and (useV1Entry ? true : not na(lastSwingLow))
+    else if stackedAMinus2Long and (doubleAX2Long ? allowDoubleX2ByStats : allowStackedX2ByStats) and sessionMatrixLongOk and (useV1Entry ? true : not na(lastSwingLow))
         tmpEntry = close
         tmpSL = lastSwingLow
         tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrAMinus
@@ -1780,7 +2013,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
         if oneSetupPerDay
             dayLocked := true
 
-    else if stackedAMinus2Short and sessionMatrixShortOk and (useV1Entry ? true : not na(lastSwingHigh))
+    else if stackedAMinus2Short and (doubleAX2Short ? allowDoubleX2ByStats : allowStackedX2ByStats) and sessionMatrixShortOk and (useV1Entry ? true : not na(lastSwingHigh))
         tmpEntry = close
         tmpSL = lastSwingHigh
         tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrAMinus
@@ -1798,7 +2031,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
         if oneSetupPerDay
             dayLocked := true
 
-    else if aMinusLong and (useV1Entry ? true : not na(lastSwingLow))
+    else if aMinusLong and allowAMinusLongByStats and (useV1Entry ? true : not na(lastSwingLow))
         tmpEntry = close
         tmpSL = lastSwingLow
         tmpTP = tmpEntry + (tmpEntry - tmpSL) * rrAMinus
@@ -1816,7 +2049,7 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
         if oneSetupPerDay
             dayLocked := true
 
-    else if aMinusShort and (useV1Entry ? true : not na(lastSwingHigh))
+    else if aMinusShort and allowAMinusShortByStats and (useV1Entry ? true : not na(lastSwingHigh))
         tmpEntry = close
         tmpSL = lastSwingHigh
         tmpTP = tmpEntry - (tmpSL - tmpEntry) * rrAMinus
@@ -1835,7 +2068,27 @@ if canTakeNewSetup and strategy.opentrades < maxOpenTrades and not pendingOrder
             dayLocked := true
 
 if pendingOrder and strategy.opentrades < maxOpenTrades
-    if pendingDirection == "LONG" and low <= pendingRetestPrice
+    longRetestTouched = pendingDirection == "LONG" and low <= pendingRetestPrice
+    longRetestBasicConfirm = close >= pendingRetestPrice and close > open
+    longRetestStrongConfirm =
+         longRetestBasicConfirm and
+         close > high[1] and
+         (close - pendingRetestPrice) >= math.max(high - low, syminfo.mintick) * 0.25
+    longRetestReady =
+         longRetestTouched and
+         (retestConfirmMode == "OFF" ? true : retestConfirmMode == "BASIC" ? longRetestBasicConfirm : longRetestStrongConfirm)
+
+    shortRetestTouched = pendingDirection == "SHORT" and high >= pendingRetestPrice
+    shortRetestBasicConfirm = close <= pendingRetestPrice and close < open
+    shortRetestStrongConfirm =
+         shortRetestBasicConfirm and
+         close < low[1] and
+         (pendingRetestPrice - close) >= math.max(high - low, syminfo.mintick) * 0.25
+    shortRetestReady =
+         shortRetestTouched and
+         (retestConfirmMode == "OFF" ? true : retestConfirmMode == "BASIC" ? shortRetestBasicConfirm : shortRetestStrongConfirm)
+
+    if longRetestReady
         activeEntry := pendingRetestPrice
         activeSL := pendingSL
         activeTP := pendingTP
@@ -1860,7 +2113,7 @@ if pendingOrder and strategy.opentrades < maxOpenTrades
         pendingRR := na
         pendingSignalBar := na
 
-    else if pendingDirection == "SHORT" and high >= pendingRetestPrice
+    else if shortRetestReady
         activeEntry := pendingRetestPrice
         activeSL := pendingSL
         activeTP := pendingTP
@@ -2313,6 +2566,48 @@ actionTextDash =
      aMinusLong ? (useEarlyAMinus ? "A- EARLY LONG" : "A- EDGE LONG") :
      aMinusShort ? (useEarlyAMinus ? "A- EARLY SHORT" : "A- EDGE SHORT") :
      "WAIT"
+
+statsStatusAPlusDash = setupStatsStatus(refStatsAPlusWin, refStatsAPlusTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAPlusMin)
+statsStatusADash = setupStatsStatus(refStatsAWin, refStatsATotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+statsStatusAMinusEarlyDash = setupStatsStatus(refStatsAMinusEarlyWin, refStatsAMinusEarlyTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+statsStatusAMinusEdgeDash = setupStatsStatus(refStatsAMinusEdgeWin, refStatsAMinusEdgeTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+statsStatusStackedX2Dash = setupStatsStatus(refStatsStackedAX2Win, refStatsStackedAX2Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+statsStatusStackedX3Dash = setupStatsStatus(refStatsStackedAX3Win, refStatsStackedAX3Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMinusMin)
+statsStatusSmartWickDash = setupStatsStatus(refStatsSmartWickWin, refStatsSmartWickTotal, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+statsStatusDoubleX2Dash = setupStatsStatus(refStatsDoubleAX2Win, refStatsDoubleAX2Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+statsStatusDoubleX3Dash = setupStatsStatus(refStatsDoubleAX3Win, refStatsDoubleAX3Total, math.max(confidenceLong, confidenceShort), confidenceFilterAMin)
+
+statsStatusCurrentDash =
+     str.contains(actionTextDash, "A-x3x3") ? statsStatusDoubleX3Dash :
+     str.contains(actionTextDash, "A-x2x2") ? statsStatusDoubleX2Dash :
+     str.contains(actionTextDash, "A-x3") ? statsStatusStackedX3Dash :
+     str.contains(actionTextDash, "A-x2") ? statsStatusStackedX2Dash :
+     str.contains(actionTextDash, "A SW") or str.contains(actionTextDash, "SW+") ? statsStatusSmartWickDash :
+     str.contains(actionTextDash, "A+ ") ? statsStatusAPlusDash :
+     actionTextDash == "A LONG" or actionTextDash == "A SHORT" ? statsStatusADash :
+     str.contains(actionTextDash, "A- EARLY") ? statsStatusAMinusEarlyDash :
+     str.contains(actionTextDash, "A- EDGE") ? statsStatusAMinusEdgeDash :
+     "ALLOW"
+
+blockedBySessionDash =
+     (str.contains(actionTextDash, "LONG") and not sessionMatrixLongOk) or
+     (str.contains(actionTextDash, "SHORT") and not sessionMatrixShortOk)
+
+blockedByScoreDash =
+     (str.contains(actionTextDash, "LONG") and not scoreLongOk) or
+     (str.contains(actionTextDash, "SHORT") and not scoreShortOk)
+
+blockedByConfidenceDash =
+     (str.contains(actionTextDash, "LONG") and not confidenceLongOk) or
+     (str.contains(actionTextDash, "SHORT") and not confidenceShortOk)
+
+setupExplainReasonDash =
+     not enableSetupExplainMode ? "OFF" :
+     actionTextDash == "WAIT" ? "OK" :
+     blockedBySessionDash ? "BLK SS" :
+     blockedByScoreDash ? "BLK SC" :
+     blockedByConfidenceDash ? "BLK CF" :
+     statsStatusCurrentDash
 scoreClassDash =
      doubleAX3Long ? "A-x3x3 LONG" :
      doubleAX3Short ? "A-x3x3 SHORT" :
@@ -2336,7 +2631,9 @@ scoreTextDash = str.tostring(totalScoreLong, "#") + " / " + str.tostring(totalSc
 learningModeDash = not enableSelfLearning ? "OFF" : "ON"
 learningTextDash = "A+ " + str.tostring(learnedAPlusProb, "#.0") + "% | A " + str.tostring(learnedAProb, "#.0") + "% | A-E " + str.tostring(learnedAMinusEarlyProb, "#.0") + "% | A-G " + str.tostring(learnedAMinusEdgeProb, "#.0") + "% | A-x2 " + str.tostring(learnedStackedAMinus2Prob, "#.0") + "% | A-x3 " + str.tostring(learnedStackedAMinusProb, "#.0") + "%"
 
-statsTextDash = "A+ " + str.tostring(statsAPlusWin) + "/" + str.tostring(statsAPlusTotal) + " | A " + str.tostring(statsAWin) + "/" + str.tostring(statsATotal) + " | SW " + str.tostring(statsSmartWickWin) + "/" + str.tostring(statsSmartWickTotal) + " | SWx2 " + str.tostring(statsSWAX2Win) + "/" + str.tostring(statsSWAX2Total) + " | SWx3 " + str.tostring(statsSWAX3Win) + "/" + str.tostring(statsSWAX3Total) + " | A-E " + str.tostring(statsAMinusEarlyWin) + "/" + str.tostring(statsAMinusEarlyTotal) + " | A-G " + str.tostring(statsAMinusEdgeWin) + "/" + str.tostring(statsAMinusEdgeTotal) + " | A-x2 " + str.tostring(statsStackedAMinus2Win) + "/" + str.tostring(statsStackedAMinus2Total) + " | A-x3 " + str.tostring(statsStackedAMinusWin) + "/" + str.tostring(statsStackedAMinusTotal)
+statsTextDash = "A+ " + str.tostring(statsAPlusWin) + "/" + str.tostring(statsAPlusTotal) + " | A " + str.tostring(statsAWin) + "/" + str.tostring(statsATotal) + " | SW " + str.tostring(statsSmartWickWin) + "/" + str.tostring(statsSmartWickTotal) + " | SWx2 " + str.tostring(statsSWAX2Win) + "/" + str.tostring(statsSWAX2Total) + " | SWx3 " + str.tostring(statsSWAX3Win) + "/" + str.tostring(statsSWAX3Total) + " | AE " + str.tostring(statsAMinusEarlyWin) + "/" + str.tostring(statsAMinusEarlyTotal) + " | AG " + str.tostring(statsAMinusEdgeWin) + "/" + str.tostring(statsAMinusEdgeTotal) + " | X2 " + str.tostring(statsStackedAMinus2Win) + "/" + str.tostring(statsStackedAMinus2Total) + " | X3 " + str.tostring(statsStackedAMinusWin) + "/" + str.tostring(statsStackedAMinusTotal)
+refStatsTextDash = "A+ " + str.tostring(refStatsAPlusWin) + "/" + str.tostring(refStatsAPlusTotal) + " | A " + str.tostring(refStatsAWin) + "/" + str.tostring(refStatsATotal) + " | SW " + str.tostring(refStatsSmartWickWin) + "/" + str.tostring(refStatsSmartWickTotal) + " | AE " + str.tostring(refStatsAMinusEarlyWin) + "/" + str.tostring(refStatsAMinusEarlyTotal) + " | AG " + str.tostring(refStatsAMinusEdgeWin) + "/" + str.tostring(refStatsAMinusEdgeTotal) + " | X2 " + str.tostring(refStatsStackedAX2Win) + "/" + str.tostring(refStatsStackedAX2Total) + " | X3 " + str.tostring(refStatsStackedAX3Win) + "/" + str.tostring(refStatsStackedAX3Total) + " | D2 " + str.tostring(refStatsDoubleAX2Win) + "/" + str.tostring(refStatsDoubleAX2Total) + " | D3 " + str.tostring(refStatsDoubleAX3Win) + "/" + str.tostring(refStatsDoubleAX3Total)
+liveStatsTextDash = statsTextDash
 
 aPlusWinRate = statsAPlusTotal > 0 ? (statsAPlusWin / statsAPlusTotal) * 100.0 : na
 aWinRate = statsATotal > 0 ? (statsAWin / statsATotal) * 100.0 : na
@@ -2471,10 +2768,10 @@ biasProbDash =
      (doubleAX3Long ? "LONG MAX " + str.tostring(longProb, "#.##") + "%" : doubleAX2Long ? "LONG CONT " + str.tostring(longProb, "#.##") + "%" : "LONG " + str.tostring(longProb, "#.##") + "%") :
      (doubleAX3Short ? "SHORT MAX " + str.tostring(shortProb, "#.##") + "%" : doubleAX2Short ? "SHORT CONT " + str.tostring(shortProb, "#.##") + "%" : "SHORT " + str.tostring(shortProb, "#.##") + "%")
 
-var table dash = table.new(position.top_right, 2, 28)
+var table dash = table.new(position.top_right, 2, 32)
 
 if barstate.islast
-    table.clear(dash, 0, 0, 1, 27)
+    table.clear(dash, 0, 0, 1, 31)
     if dashMode != "OFF"
         if dashboardVariant == "SCORE"
             table.cell(dash, 0, 0, "Session", text_color=darkTxt, bgcolor=neutralBgDash)
@@ -2536,6 +2833,10 @@ if barstate.islast
 
             table.cell(dash, 0, row, "Decision", text_color=darkTxt, bgcolor=neutralBgDash)
             table.cell(dash, 1, row, decisionDash + " | " + biasProbDash, text_color=longProb >= shortProb ? darkTxt : lightTxt, bgcolor=useColoredDashboard ? heatColorCurrent : neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "WHY", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, setupExplainReasonDash, text_color=darkTxt, bgcolor=neutralBgDash)
             row += 1
 
             table.cell(dash, 0, row, "Confidence", text_color=darkTxt, bgcolor=neutralBgDash)
@@ -2606,6 +2907,14 @@ if barstate.islast
             table.cell(dash, 1, row, showRevStatsInDashboard ? revExitRateTextDash + " | " + revExitPnlTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
             row += 1
 
+            table.cell(dash, 0, row, "REF", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, showStatsInDashboard ? refStatsTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
+            table.cell(dash, 0, row, "LIVE", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, row, showStatsInDashboard ? liveStatsTextDash : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+            row += 1
+
             table.cell(dash, 0, row, "V Stats", text_color=darkTxt, bgcolor=neutralBgDash)
             table.cell(dash, 1, row, vStatsDash, text_color=darkTxt, bgcolor=neutralBgDash)
 
@@ -2633,6 +2942,9 @@ if barstate.islast
 
             table.cell(dash, 0, 7, "Confidence", text_color=darkTxt, bgcolor=neutralBgDash)
             table.cell(dash, 1, 7, confidenceClassDash + " " + str.tostring(currentConfidence, "#.0") + "% | " + confidenceBarDash, text_color=darkTxt, bgcolor=neutralBgDash)
+
+            table.cell(dash, 0, 29, "WHY", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 29, setupExplainReasonDash, text_color=darkTxt, bgcolor=neutralBgDash)
 
             table.cell(dash, 0, 8, "A- Type", text_color=darkTxt, bgcolor=neutralBgDash)
             table.cell(dash, 1, 8, stackedAMinusLong ? "A-x3 LONG" : stackedAMinusShort ? "A-x3 SHORT" : stackedAMinus2Long ? "A-x2 LONG" : stackedAMinus2Short ? "A-x2 SHORT" : aMinusLong ? (useEarlyAMinus ? "A- EARLY LONG" : "A- EDGE LONG") : aMinusShort ? (useEarlyAMinus ? "A- EARLY SHORT" : "A- EDGE SHORT") : "NONE", text_color=darkTxt, bgcolor=neutralBgDash)
@@ -2694,14 +3006,14 @@ if barstate.islast
             table.cell(dash, 0, 27, "SIG SWx2", text_color=darkTxt, bgcolor=neutralBgDash)
             table.cell(dash, 1, 27, showSignalStatsInDashboard ? (str.tostring(signalSWX2Win) + "/" + str.tostring(signalSWX2Total) + " | " + (na(signalSWX2WinRate) ? "-" : str.tostring(signalSWX2WinRate, "#.0") + "%")) : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
 
-            table.cell(dash, 0, 25, "SIG SWx3", text_color=darkTxt, bgcolor=neutralBgDash)
-            table.cell(dash, 1, 25, showSignalStatsInDashboard ? (str.tostring(signalSWX3Win) + "/" + str.tostring(signalSWX3Total) + " | " + (na(signalSWX3WinRate) ? "-" : str.tostring(signalSWX3WinRate, "#.0") + "%")) : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 0, 28, "SIG SWx3", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 28, showSignalStatsInDashboard ? (str.tostring(signalSWX3Win) + "/" + str.tostring(signalSWX3Total) + " | " + (na(signalSWX3WinRate) ? "-" : str.tostring(signalSWX3WinRate, "#.0") + "%")) : "OFF", text_color=darkTxt, bgcolor=neutralBgDash)
 
-            table.cell(dash, 0, 26, "TOP 1", text_color=darkTxt, bgcolor=neutralBgDash)
-            table.cell(dash, 1, 26, topSetupsLine1, text_color=darkTxt, bgcolor=topLine1Color)
+            table.cell(dash, 0, 30, "TOP 1", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 30, topSetupsLine1, text_color=darkTxt, bgcolor=topLine1Color)
 
-            table.cell(dash, 0, 27, "TOP 2", text_color=darkTxt, bgcolor=neutralBgDash)
-            table.cell(dash, 1, 27, topSetupsLine2, text_color=darkTxt, bgcolor=topLine2Color)
+            table.cell(dash, 0, 31, "TOP 2", text_color=darkTxt, bgcolor=neutralBgDash)
+            table.cell(dash, 1, 31, topSetupsLine2, text_color=darkTxt, bgcolor=topLine2Color)
 
 //==================================================
 // ALERTS
